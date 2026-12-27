@@ -2,7 +2,7 @@
 
 **100% pure-Blood Whisper GGML speech-to-text inference engine and mixed-precision model shrinker.**
 
-- **Zero capabilities (`caps: []`)**, zero C/C++, zero FFI, zero `unsafe`
+- **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism)
 - **99+ languages** (Whisper v1/v2 99 languages & v3 100 languages), automatic language detection, timestamped segments, and offline speech-to-English translation
 - **All classic GGML weight formats**: `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, and `Q4_0`
 - **Pure-Blood `shrink_ggml_q4_0`**: mixed-precision GGML compressor that re-quantizes large 2D weight matrices to compact `Q4_0` (4.5 bits/weight) while keeping 1D norms/biases, `conv1`/`conv2`, positional embeddings, and small/unaligned tensors verbatim
@@ -11,14 +11,14 @@
 ## Installation
 
 ```sh
-blood pkg add github:tedin7/phonema@v0.1.0
+blood pkg add github:tedin7/phonema@v0.1.1 --caps Scheduler
 ```
 
 ### Capabilities & Grants
 
-`phonema` declares `caps: []` and requires **no grants** and **no FFI**.
+`phonema` declares `caps: [.Scheduler]` (zero `.Fs`, `.Net`, `.Process`, `.Env`, `.Stdio`, `.Clock`, `.Random`, `.Db`, zero FFI, zero `unsafe`) and requires **no transitive grants**.
 - Sequential entry points (`load_model`, `transcribe`, `detect_language`, `shrink_ggml_q4_0`) require zero services.
-- Parallel entry points (`transcribe_par`, `detect_language_par`) take `needs { std.tasks.Tasks }`, satisfied by the caller with `provide { std.tasks.PoolTasks }`.
+- Parallel entry points (`transcribe_par`, `detect_language_par`) require caller-provided `std.tasks.Tasks` (`.Scheduler`), satisfied with `provide { std.tasks.PoolTasks }`.
 
 ## Quickstart
 
@@ -84,7 +84,7 @@ Measured with `blood 0.0.23` (`--release`, `transcribe_par` with `PoolTasks`) on
 
 ## Limits
 
-- Expects mono 16 kHz `f32` PCM samples normalized to `[-1.0, 1.0]` (audio container/WAV decoding is left to the caller so `phonema` stays `caps: []`).
+- Expects mono 16 kHz `f32` PCM samples normalized to `[-1.0, 1.0]` (audio container/WAV decoding is left to the caller so `phonema` needs no `.Fs` or host I/O capabilities).
 - CPU-only execution (`std.simd.f32x8` + optional `std.tasks.Tasks`); no GPU acceleration.
 - Greedy decoding with repetition guard and timestamp tracking (no beam search or VAD built in yet).
 - Supports standard Whisper GGML `.bin` files (`magic == 0x67676d6c`, tensor types `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`); k-quants (`Q4_K` / `Q5_K` / `Q6_K`) and GGUF are not yet supported.
