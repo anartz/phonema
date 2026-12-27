@@ -27,7 +27,8 @@ blood pkg add github:tedin7/phonema@v0.1.1 --caps Scheduler
 ```blood
 namespace app
 
-pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult fails { phonema.Error } {
+// Call from `main` or `test` inside `provide { std.tasks.PoolTasks } { ... }`.
+pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult needs { std.tasks.Tasks } fails { phonema.Error } {
     let model = phonema.load_model(move model_bytes)?
     let opts = phonema.TranscribeOptions {
         lang: "auto",           // ISO code ("en", "it", ...) or "auto"
@@ -37,9 +38,7 @@ pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult
         audio_ctx: 0,           // 0 = full encoder context (or dynamic if enabled)
         dynamic_audio_ctx: true,
     }
-    provide { std.tasks.PoolTasks } {
-        phonema.transcribe_par(model, pcm16k, opts)?
-    }
+    phonema.transcribe_par(model, pcm16k, opts)?
 }
 ```
 
