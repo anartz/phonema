@@ -88,9 +88,25 @@ pub fn layer_norm(
     }
 }
 
+/// Dequantizes a single weight row for GEMM, skipping inverse FWHT when `raw_rot` is true.
+@inline
+priv fn dequant_row_gemm(data: [u8], w_info: TensorInfo, row: u64, mut dst: [f32], raw_rot: bool) {
+    if raw_rot {
+        let k = w_info.ne0
+        let rb = row_nbytes(w_info.ftype, k)
+        if w_info.ftype == FTYPE_HNF2_32 {
+            dequant_row_hnf2_32_raw(data, w_info.offset + row * rb, k, mut dst)
+        } else {
+            dequant_row_nf3_32(data, w_info.offset + row * rb, k, mut dst)
+        }
+    } else {
+        dequant_row(data, w_info, row, mut dst)
+    }
+}
+
 /// Core 4-output-row tiled SIMD GEMM for a contiguous block of input rows [t_start .. t_start + local_t].
 /// Amortizes weight dequantization across all `local_t` frames and reuses each loaded x vector 4x.
-priv fn linear_gemm_chunk(
+priv fn linear_gemm_core(
     x: [f32],
     data: [u8],
     w_info: TensorInfo,
@@ -99,6 +115,7 @@ priv fn linear_gemm_chunk(
     mut out_chunk: [f32],
     t_start: u64,
     local_t: u64,
+    raw_hnf2: bool,
 ) {
     let in_dim = w_info.ne0
     let out_dim = w_info.ne1
@@ -109,10 +126,10 @@ priv fn linear_gemm_chunk(
 
     let n: u64 = 0
     while n + 4 <= out_dim {
-        dequant_row(data, w_info, n, mut w_tile[0..in_dim])
-        dequant_row(data, w_info, n + 1, mut w_tile[in_dim..in_dim * 2])
-        dequant_row(data, w_info, n + 2, mut w_tile[in_dim * 2..in_dim * 3])
-        dequant_row(data, w_info, n + 3, mut w_tile[in_dim * 3..in_dim * 4])
+        dequant_row_gemm(data, w_info, n, mut w_tile[0..in_dim], raw_hnf2)
+        dequant_row_gemm(data, w_info, n + 1, mut w_tile[in_dim..in_dim * 2], raw_hnf2)
+        dequant_row_gemm(data, w_info, n + 2, mut w_tile[in_dim * 2..in_dim * 3], raw_hnf2)
+        dequant_row_gemm(data, w_info, n + 3, mut w_tile[in_dim * 3..in_dim * 4], raw_hnf2)
 
         let b0 = if has_bias { bias[n] } else { 0.0 }
         let b1 = if has_bias { bias[n + 1] } else { 0.0 }
@@ -228,7 +245,7 @@ priv fn linear_gemm_chunk(
     }
 
     while n < out_dim {
-        dequant_row(data, w_info, n, mut w_tile[0..in_dim])
+        dequant_row_gemm(data, w_info, n, mut w_tile[0..in_dim], raw_hnf2)
         let bn = if has_bias { bias[n] } else { 0.0 }
         for lt in 0..local_t {
             let x_off = (t_start + lt) * in_dim
@@ -237,6 +254,30 @@ priv fn linear_gemm_chunk(
         }
         n += 1
     }
+}
+
+priv fn linear_gemm_chunk(
+    x: [f32],
+    data: [u8],
+    w_info: TensorInfo,
+    bias: [f32],
+    has_bias: bool,
+    mut out_chunk: [f32],
+    t_start: u64,
+    local_t: u64,
+) {
+    let in_dim = w_info.ne0
+    let out_dim = w_info.ne1
+    // For Hadamard-rotated formats (HNF2_32, HNF3_32), pre-rotate the input activation chunk
+    // ONCE when local_t < out_dim, avoiding inverse FWHT on every output weight row.
+    if (w_info.ftype == FTYPE_HNF2_32 || w_info.ftype == FTYPE_HNF3_32) && local_t < out_dim {
+        let start_elem = t_start * in_dim
+        let chunk_elems = local_t * in_dim
+        let x_rot = fwht32_vec_alloc(x[start_elem..start_elem + chunk_elems])
+        linear_gemm_core(x_rot, data, w_info, bias, has_bias, mut out_chunk, 0, local_t, true)
+        return
+    }
+    linear_gemm_core(x, data, w_info, bias, has_bias, mut out_chunk, t_start, local_t, false)
 }
 
 /// Sequential quantized linear projection: out[n_rows, out_dim] = x[n_rows, in_dim] @ W^T + bias.
@@ -291,12 +332,30 @@ pub fn matvec_proj(
     mut out: [f32],
 ) {
     let out_dim = w_info.ne1
+    let k = w_info.ne0
     if w_info.ftype == GGML_TYPE_Q5_1 {
         let x_sums = compute_block32_sums(x)
-        let k = w_info.ne0
         let rb = row_nbytes(GGML_TYPE_Q5_1, k)
         for n in 0..out_dim {
             let s = dot_row_q5_1_xsum(data, w_info.offset + n * rb, k, x, x_sums)
+            out[n] = if has_bias { s + bias[n] } else { s }
+        }
+        return
+    }
+    if w_info.ftype == FTYPE_HNF2_32 {
+        let x_rot = fwht32_vec_alloc(x[0..k])
+        let rb = row_nbytes(FTYPE_HNF2_32, k)
+        for n in 0..out_dim {
+            let s = dot_row_hnf2_32_rot(data, w_info.offset + n * rb, k, x_rot)
+            out[n] = if has_bias { s + bias[n] } else { s }
+        }
+        return
+    }
+    if w_info.ftype == FTYPE_HNF3_32 {
+        let x_rot = fwht32_vec_alloc(x[0..k])
+        let rb = row_nbytes(FTYPE_HNF3_32, k)
+        for n in 0..out_dim {
+            let s = dot_row_hnf3_32_rot(data, w_info.offset + n * rb, k, x_rot)
             out[n] = if has_bias { s + bias[n] } else { s }
         }
         return
@@ -336,6 +395,36 @@ pub fn matvec_proj_par(
             for j in 0..cnt {
                 let n = n0 + j
                 let s = dot_row_q5_1_xsum(data, w_info.offset + n * rb, in_dim, x, x_sums)
+                out_chunk[j] = if has_bias { s + bias[n] } else { s }
+            }
+        }
+        return
+    }
+
+    if w_info.ftype == FTYPE_HNF2_32 {
+        let x_rot = fwht32_vec_alloc(x[0..in_dim])
+        let rb = row_nbytes(FTYPE_HNF2_32, in_dim)
+        std.tasks.par_for_chunks_mut(mut out[0..out_dim], chunk_clamped) { chunk_idx, mut out_chunk =>
+            let n0 = chunk_idx * chunk_clamped
+            let cnt = out_chunk.len()
+            for j in 0..cnt {
+                let n = n0 + j
+                let s = dot_row_hnf2_32_rot(data, w_info.offset + n * rb, in_dim, x_rot)
+                out_chunk[j] = if has_bias { s + bias[n] } else { s }
+            }
+        }
+        return
+    }
+
+    if w_info.ftype == FTYPE_HNF3_32 {
+        let x_rot = fwht32_vec_alloc(x[0..in_dim])
+        let rb = row_nbytes(FTYPE_HNF3_32, in_dim)
+        std.tasks.par_for_chunks_mut(mut out[0..out_dim], chunk_clamped) { chunk_idx, mut out_chunk =>
+            let n0 = chunk_idx * chunk_clamped
+            let cnt = out_chunk.len()
+            for j in 0..cnt {
+                let n = n0 + j
+                let s = dot_row_hnf3_32_rot(data, w_info.offset + n * rb, in_dim, x_rot)
                 out_chunk[j] = if has_bias { s + bias[n] } else { s }
             }
         }

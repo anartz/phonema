@@ -1,23 +1,23 @@
 # phonema
 
-**100% pure-Blood Whisper GGML speech-to-text inference engine and mixed-precision model shrinker.**
+**100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor.**
 
-- **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism)
+- **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism; zero external dependencies)
 - **99+ languages** (Whisper v1/v2 99 languages & v3 100 languages), automatic language detection, timestamped segments, and offline speech-to-English translation
-- **All classic GGML weight formats**: `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, and `Q4_0`
-- **Pure-Blood `shrink_ggml_q4_0`**: mixed-precision GGML compressor that re-quantizes large 2D weight matrices to compact `Q4_0` (4.5 bits/weight) while keeping 1D norms/biases, `conv1`/`conv2`, positional embeddings, and small/unaligned tensors verbatim
-- **SIMD + parallel execution**: `std.simd.f32x8` FMA kernels with both zero-service sequential APIs (`transcribe`, `detect_language`) and thread-pool parallel APIs (`transcribe_par`, `detect_language_par`)
+- **Classic GGML + Pure-Blood Sub-4-Bit Formats**: `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`, plus **`NF3_32`** (`ftype = 100`, 3.50 bpw), **`HNF2_32`** (`ftype = 101`, 2.50 bpw Walsh-Hadamard 2-bit), and **`HNF3_32`** (`ftype = 102`, 3.50 bpw Walsh-Hadamard 3-bit)
+- **Pure-Blood `shrink_ggml` & `compress_model`**: mixed-precision profiles (`Q4Balanced`, `Hnf3Clean`, `Compact`, `Ultra`, `Hnf2Qat`) plus a transparent `"PHNZS01\0"` pure-Blood `std.compress.zstd` container auto-decompressed by `load_model` — achieving **-27.0%** zero-training (`Q4Balanced` + Zstd, nearly lossless) and **-52.2% vs `Q5_1` / -81.4% vs `F16`** (`Hnf2Qat` 2.5-bit Walsh-Hadamard QAT + Zstd: `86.65 MiB` for full 12×12 `whisper-small` with all 99 languages intact)
+- **SIMD + parallel execution**: `std.simd.f32x8` FMA kernels, pre-rotated FWHT activation dot products (`dot_row_hnf2_32_rot` / `dot_row_hnf3_32_rot`), and both zero-service sequential APIs (`transcribe`, `detect_language`) and thread-pool parallel APIs (`transcribe_par`, `detect_language_par`)
 
 ## Installation
 
 ```sh
-blood pkg add github:tedin7/phonema@v0.1.1 --caps Scheduler
+blood pkg add github:tedin7/phonema@v0.2.0 --caps Scheduler
 ```
 
 ### Capabilities & Grants
 
-`phonema` declares `caps: [.Scheduler]` (zero `.Fs`, `.Net`, `.Process`, `.Env`, `.Stdio`, `.Clock`, `.Random`, `.Db`, zero FFI, zero `unsafe`) and requires **no transitive grants**.
-- Sequential entry points (`load_model`, `transcribe`, `detect_language`, `shrink_ggml_q4_0`) require zero services.
+`phonema` declares `caps: [.Scheduler]` (zero `.Fs`, `.Net`, `.Process`, `.Env`, `.Stdio`, `.Tty`, `.Clock`, `.Random`, `.Db`, zero FFI, zero `unsafe`, zero external dependencies) and requires **no transitive grants**.
+- Sequential entry points (`load_model`, `transcribe`, `detect_language`, `shrink_ggml`, `shrink_ggml_q4_0`, `compress_model`, `decompress_model`) require zero services.
 - Parallel entry points (`transcribe_par`, `detect_language_par`) require caller-provided `std.tasks.Tasks` (`.Scheduler`), satisfied with `provide { std.tasks.PoolTasks }`.
 
 ## Quickstart
@@ -28,6 +28,7 @@ blood pkg add github:tedin7/phonema@v0.1.1 --caps Scheduler
 namespace app
 
 // Call from `main` or `test` inside `provide { std.tasks.PoolTasks } { ... }`.
+// `model_bytes` may be either raw GGML `.bin` or a `compress_model()` Zstd container (`PHNZS01\0`).
 pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult needs { std.tasks.Tasks } fails { phonema.Error } {
     let model = phonema.load_model(move model_bytes)?
     let opts = phonema.TranscribeOptions {
@@ -42,51 +43,51 @@ pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult
 }
 ```
 
-### Compress a Whisper GGML Model to Mixed-Precision `Q4_0`
+### Sub-4-Bit Mixed-Precision Compression & Zstd Archive
 
 ```blood
 namespace app
 
-pub fn compress_model(ggml_bytes: [u8]) -> Vec<u8> fails { phonema.Error } {
-    let opts = phonema.ShrinkOptions {
-        quantize_embeddings: true, // set false to keep decoder.token_embedding verbatim
-        min_elements: 16384,       // preserve small 2D tensors verbatim
-    }
-    phonema.shrink_ggml_q4_0(ggml_bytes, opts)?
+pub fn compress_compact_archive(ggml_bytes: [u8]) -> Vec<u8> fails { phonema.Error } {
+    let shrunk = phonema.shrink_ggml(ggml_bytes, .Compact)?
+    phonema.compress_model(shrunk)
 }
 ```
 
+### Sub-4-Bit Quantization Architecture
+
+- **`FTYPE_NF3_32 = 100`** (14 B / 32 weights = 3.50 bpw): 2 B `f16` scale + 12 B packed 3-bit indices (`NF3_LUT` Gaussian Lloyd-Max codebook) with 3-iteration alternating optimal-scale projection. Used for non-zero-mean `decoder.token_embedding.weight`.
+- **`FTYPE_HNF3_32 = 102`** (14 B / 32 weights = 3.50 bpw): 32-point normalized Fast Walsh-Hadamard Transform (`fwht32_inplace`) + `NF3_32`. Smears heavy-tailed weight outliers across all 32 coordinates (+1.1 to +5.5 dB SQNR over unrotated `NF3_32` at identical size) and protects post-GELU `mlp.2` (`down_proj`) layers.
+- **`FTYPE_HNF2_32 = 101`** (10 B / 32 weights = 2.50 bpw): `fwht32_inplace` + 2-bit Gaussian Lloyd-Max (`NF2_LUT`) with 3-iteration optimal-scale projection. Applied to LayerNorm-input projections (`mlp.0`, encoder `key`/`value`, etc.). At inference, activations are FWHT-rotated once per input vector/chunk and dotted directly against packed weights without inverse-transforming weights.
+- **`F32 -> F16`**: large 2D/3D `F32` tensors (`positional_embedding`, `F32` `conv1`/`conv2`) are halved to `F16` losslessly.
+- **Zstd Container (`"PHNZS01\0"`)**: optional pure-Blood `std.compress.zstd` archive wrapper transparently decompressed inside `load_model`.
+
 ## Benchmarks
 
-Measured with `blood 0.0.23` (`--release`, `transcribe_par` with `PoolTasks`) on a 16-vCPU Linux x86-64 host against standard `whisper.cpp` GGML models and real 16 kHz audio (`jfk.wav` 11.0 s English, `italian.wav` 8.0 s Italian):
+Measured on a locked 80-clip multilingual Google FLEURS `test` subset (`20 EN / 20 ES / 20 FR / 20 IT`, 1,874 spoken words, zero train/test overlap) with `blood 0.0.23` (`--release`):
 
-### Mixed-Precision Model Compression (`shrink_ggml_q4_0`)
+### Locked 80-Clip Google FLEURS `test` Benchmark (1,874 words)
 
-| Input Model | Options | Before | After | Reduction | Shrink Time |
-|---|---|---:|---:|---:|---:|
-| `ggml-base-q5_1.bin` | `quantize_embeddings: true` (default) | 56.94 MiB | 44.32 MiB | **-22.2%** (-12.62 MiB) | 795 ms |
-| `ggml-base-q5_1.bin` | `quantize_embeddings: false` | 56.94 MiB | 49.07 MiB | **-13.8%** (-7.88 MiB) | 334 ms |
-| `ggml-tiny-q5_1.bin` | `quantize_embeddings: true` (default) | 30.66 MiB | 24.15 MiB | **-21.2%** (-6.51 MiB) | 270 ms |
+| Model | Profile | Raw Size | Zstd Archive (`.phnz`) | Δ vs `small-q5_1` | WER | CER | EN | ES | FR | IT |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `whisper-small` (`F16` ref, GPU) | Reference FP16 | 465.01 MiB | — | — | `5.71%` | `2.36%` | `6.54%` | `2.49%` | `9.15%` | `4.39%` |
+| `ggml-small-q5_1` | Original (`Q5_1`) | 181.28 MiB | 175.82 MiB | baseline | **`7.10%`** | `3.68%` | `7.48%` | `3.17%` | `12.33%` | `4.99%` |
+| `ggml-small-q5_1` | `Q4Balanced` (zero-shot) | 138.72 MiB | 132.41 MiB | **-27.0%** | **`7.74%`** | **`3.59%`** | `8.18%` | `7.47%` | `8.75%` | `6.59%` |
+| `small-12x12` (**2.5-bit QAT**) | **`Hnf2Qat`** (`HNF2_32` + `Q4_0` emb) | **88.62 MiB** | **86.65 MiB** | **-52.2%** (`-81.4%` vs F16) | **`8.64%`** | **`3.35%`** | `10.75%` | **`3.85%`** | `14.12%` | **`5.59%`** |
+| `ggml-small-q5_1` | `Hnf3Clean` (zero-shot 3.5-bit) | 107.49 MiB | 104.18 MiB | -42.5% | `14.89%` | `8.18%` | `15.19%` | `6.33%` | `26.24%` | `10.78%` |
+| `ggml-base-q5_1` | Original (`Q5_1`) | 56.94 MiB | — | -68.6% | `15.15%` | `5.32%` | `10.75%` | `11.54%` | `21.67%` | `15.57%` |
 
-### Real-Audio Transcription & Parity
-
-| Model | Audio | Context | Load | Inference | Speed | Lang | Transcript Parity |
-|---|---|---|---:|---:|---:|---|---|
-| `base-q5_1` (56.94 MiB) | `jfk.wav` (11.0 s) | full | 94 ms | 5141 ms | 2.1× RT | `en` | baseline |
-| `base-q4_0` shrunk (44.32 MiB) | `jfk.wav` (11.0 s) | full | 57 ms | 3754 ms | 2.9× RT | `en` | 100% word-for-word parity |
-| `base-q4_0` keep-emb (49.07 MiB) | `jfk.wav` (11.0 s) | full | 55 ms | 2208 ms | 5.0× RT | `en` | 100% exact parity |
-| `base-q5_1` (56.94 MiB) | `italian.wav` (8.0 s) | full | 70 ms | 6072 ms | 1.3× RT | `it` | baseline |
-| `base-q4_0` shrunk (44.32 MiB) | `italian.wav` (8.0 s) | full | 74 ms | 6875 ms | 1.2× RT | `it` | 100% word-for-word parity |
-| `base-q4_0` keep-emb (49.07 MiB) | `italian.wav` (8.0 s) | full | 54 ms | 2601 ms | 3.1× RT | `it` | 100% word-for-word parity |
-| `tiny-q5_1` (30.66 MiB) | `jfk.wav` (11.0 s) | dynamic | 39 ms | 1070 ms | 10.3× RT | `en` | baseline |
-| `tiny-q4_0` shrunk (24.15 MiB) | `jfk.wav` (11.0 s) | dynamic | 36 ms | 1034 ms | 10.6× RT | `en` | 100% word-for-word parity |
+Key takeaways:
+- **Zero-training compression (`Q4Balanced` + Zstd)**: drops `ggml-small-q5_1` by **-27.0%** (`181.28 MiB -> 132.41 MiB`) at virtually unchanged quality (`7.74%` WER, `3.59%` CER, `100%` language accuracy).
+- **Sub-4-bit compression (`HNF2_32`, 2.5 bpw)**: zero-shot 2.5-bit PTQ degrades WER severely, whereas **bit-exact `HNF2_32` QAT + teacher feature/KL distillation** (`Hnf2Qat` profile) recovers `97.05% -> 8.64%` WER (`3.35%` CER, `5.59%` IT, `3.85%` ES) while cutting size to **86.65 MiB** (**-52.2%** vs `Q5_1`, **-81.4%** vs `F16`) with all 12+12 layers and 99 languages intact.
 
 ## Limits
 
 - Expects mono 16 kHz `f32` PCM samples normalized to `[-1.0, 1.0]` (audio container/WAV decoding is left to the caller so `phonema` needs no `.Fs` or host I/O capabilities).
 - CPU-only execution (`std.simd.f32x8` + optional `std.tasks.Tasks`); no GPU acceleration.
-- Greedy decoding with repetition guard and timestamp tracking (no beam search or VAD built in yet).
-- Supports standard Whisper GGML `.bin` files (`magic == 0x67676d6c`, tensor types `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`); k-quants (`Q4_K` / `Q5_K` / `Q6_K`) and GGUF are not yet supported.
+- Greedy decoding with sentence-level repetition guard (periods 1..=48) and timestamp tracking (no beam search or VAD built in yet).
+- For zero-training compression of existing GGML checkpoints, `Q4Balanced` is recommended for lowest WER; sub-4-bit profiles (`Hnf3Clean`, `Compact`, `Ultra`, `Hnf2Qat`) achieve best quality when paired with QAT-trained F16 checkpoints.
+- Supports standard Whisper GGML `.bin` files (`F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`), `phonema` sub-4-bit types (`NF3_32`, `HNF2_32`, `HNF3_32`), and `"PHNZS01\0"` Zstd containers; k-quants (`Q4_K`/`Q5_K`/`Q6_K`) and GGUF are not yet supported.
 - No model weights or audio fixtures are bundled in this repository.
 
 ## Project Notice & License

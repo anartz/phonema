@@ -88,7 +88,8 @@ pub struct TranscribeOptions {
     pub max_tokens: u64
     /// Optional encoder context override (0 = full n_audio_ctx, or dynamic when dynamic_audio_ctx is true).
     pub audio_ctx: u64
-    /// If true and audio_ctx == 0, shrink encoder context for short audio clips.
+    /// If true and audio_ctx == 0 (on 80-mel v1/v2 models), shrink encoder context for short audio clips.
+    /// Automatically disabled on 128-mel v3 / large-v3-turbo models unless `audio_ctx` is explicitly set.
     pub dynamic_audio_ctx: bool
 }
 
@@ -186,7 +187,12 @@ priv fn reshape_conv_weight(info: TensorInfo, name: str) -> TensorInfo fails { E
 }
 
 pub fn load_model(move data: Vec<u8>) -> WhisperModel fails { Error } {
-    let file = parse_ggml(move data)?
+    let raw = if is_compressed_model(data) {
+        decompress_model(data)?
+    } else {
+        move data
+    }
+    let file = parse_ggml(move raw)?
     let hp = file.hparams
     if hp.n_audio_head == 0 || hp.n_text_head == 0 {
         fail .InvalidModel { reason: "zero attention heads" }
@@ -345,7 +351,7 @@ priv fn compute_enc_ctx(hp: HParams, chunk_samples: u64, opts: TranscribeOptions
     if opts.audio_ctx > 0 {
         return if opts.audio_ctx > hp.n_audio_ctx { hp.n_audio_ctx } else { opts.audio_ctx }
     }
-    if opts.dynamic_audio_ctx {
+    if opts.dynamic_audio_ctx && hp.n_mels < 128 {
         // Each encoder position represents 20ms (320 samples at 16 kHz)
         let audio_enc_frames = (chunk_samples + 319) / 320
         let padded = audio_enc_frames + 64
@@ -709,28 +715,16 @@ pub fn detokenize(model: WhisperModel, token_ids: [u64]) -> str {
     std.text.from_utf8_lossy(raw)
 }
 
-/// Detects repetition loops in recently generated non-timestamp tokens.
-priv fn is_repeating(tokens: [u64]) -> bool {
+/// Detects trailing repetition loops in recently generated non-timestamp tokens.
+/// Returns the number of trailing duplicate tokens to truncate, or `0` if no loop is detected:
+/// - Period `1..=4` repeated 3x consecutively (`3 * p` tokens) -> truncates `2 * p` duplicate tokens.
+/// - Period `5..=48` repeated 2x consecutively (`2 * p` tokens) -> truncates `p` duplicate tokens.
+priv fn detect_loop(tokens: [u64]) -> u64 {
     let n = tokens.len()
-    if n < 8 {
-        return false
-    }
-    // 1. Single token repeated 8 times in a row
-    let last = tokens[n - 1]
-    let same = for i in 1..8 {
-        if tokens[n - 1 - i] != last {
-            break false
-        }
-    } else {
-        true
-    }
-    if same {
-        return true
-    }
-    // 2. Period-p pattern (p = 2..=12) repeated 4 times consecutively
-    for p in 2..=12 {
-        if n >= p * 4 {
-            let matches = for k in 0..(p * 3) {
+    // 1. Short period (p = 1..=4) repeated 3x consecutively
+    for p in 1..=4 {
+        if n >= p * 3 {
+            let matches = for k in 0..(p * 2) {
                 if tokens[n - 1 - k] != tokens[n - 1 - k - p] {
                     break false
                 }
@@ -738,11 +732,33 @@ priv fn is_repeating(tokens: [u64]) -> bool {
                 true
             }
             if matches {
-                return true
+                return p * 2
             }
         }
     }
-    false
+    // 2. Phrase/sentence period (p = 5..=48) repeated 2x consecutively
+    for p in 5..=48 {
+        if n >= p * 2 {
+            let matches = for k in 0..p {
+                if tokens[n - 1 - k] != tokens[n - 1 - k - p] {
+                    break false
+                }
+            } else {
+                true
+            }
+            if matches {
+                return p
+            }
+        }
+    }
+    0
+}
+
+priv fn truncate_loop_tail(mut pending: Vec<u64>, dup_len: u64) {
+    let trim = if dup_len < pending.len() { dup_len } else { pending.len() }
+    for _ in 0..trim {
+        let _ = pending.pop() catch { NotFound { .. } => 0 }
+    }
 }
 
 /// Picks the next token using Whisper's timestamp grammar rules.
@@ -1017,7 +1033,9 @@ priv fn decode_chunk_seq(
             if phase == 1 {
                 phase = 2
             }
-            if is_repeating(recent_text_tokens) {
+            let dup_len = detect_loop(recent_text_tokens)
+            if dup_len > 0 {
+                truncate_loop_tail(mut pending_tokens, dup_len)
                 break
             }
         }
@@ -1127,7 +1145,9 @@ priv fn decode_chunk_par(
             if phase == 1 {
                 phase = 2
             }
-            if is_repeating(recent_text_tokens) {
+            let dup_len = detect_loop(recent_text_tokens)
+            if dup_len > 0 {
+                truncate_loop_tail(mut pending_tokens, dup_len)
                 break
             }
         }
