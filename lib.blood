@@ -1,0 +1,4 @@
+namespace phonema
+
+/// Pure-Blood Whisper GGML inference engine (zero C/C++, zero FFI, zero unsafe, caps: []).
+pub const VERSION: str = "0.1.0"

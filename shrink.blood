@@ -1,0 +1,302 @@
+namespace phonema
+
+/// Configuration for mixed-precision GGML Q4_0 compression.
+@derive(Copy)
+pub struct ShrinkOptions {
+    /// If true, also re-quantize `decoder.token_embedding.weight` to Q4_0.
+    pub quantize_embeddings: bool = true
+    /// Minimum element count for a 2D weight matrix to be re-quantized to Q4_0.
+    pub min_elements: u64 = 16384
+}
+
+pub fn ShrinkOptions.default() -> ShrinkOptions {
+    ShrinkOptions {
+        quantize_embeddings: true,
+        min_elements: 16384,
+    }
+}
+
+@inline
+priv fn shrink_read_u32(data: [u8], pos: u64) -> u32 fails { Error } {
+    if pos + 4 > data.len() {
+        fail .Truncated { need: pos + 4, have: data.len() }
+    }
+    std.bytes.load_u32_le(data, pos)
+}
+
+@inline
+priv fn shrink_read_i32(data: [u8], pos: u64) -> i32 fails { Error } {
+    if pos + 4 > data.len() {
+        fail .Truncated { need: pos + 4, have: data.len() }
+    }
+    std.bytes.load_i32_le(data, pos)
+}
+
+priv fn shrink_checked_pos_i32(v: i32, what: str) -> u64 fails { Error } {
+    if v < 0 {
+        fail .InvalidModel { reason: "negative header field: $what" }
+    }
+    v.to_u64()
+}
+
+priv fn shrink_checked_mul(a: u64, b: u64, limit: u64) -> u64 fails { Error } {
+    if a == 0 || b == 0 {
+        return 0
+    }
+    if a > limit / b {
+        fail .Truncated { need: limit + 1, have: limit }
+    }
+    a * b
+}
+
+@inline
+priv fn clamp_q4_nibble(v: f32) -> u8 {
+    if !(v >= 0.0) {
+        0
+    } else if v >= 15.0 {
+        15
+    } else {
+        v.to_u8()
+    }
+}
+
+/// Quantizes a single row of f32 weights (length must be a multiple of 32) into GGML Q4_0 blocks
+/// (18 bytes per 32 weights = 4.5 bits/weight) and appends them to `out`.
+pub fn quantize_row_q4_0(row: [f32], mut out: std.bytes.Bytes) {
+    let nb = row.len() / 32
+    for b in 0..nb {
+        let base = b * 32
+        let amax: f32 = 0.0
+        let max_val: f32 = 0.0
+        for j in 0..32 {
+            let v = row[base + j]
+            let av = if v < 0.0 { -v } else { v }
+            if av > amax {
+                amax = av
+                max_val = v
+            }
+        }
+
+        // Standard GGML Q4_0 symmetric quantization: signed range [-8, +7] stored as [0, 15].
+        // Using d = max_val / -8.0 maps the largest magnitude element exactly to -8 (nibble 0).
+        let d_f32: f32 = max_val / -8.0
+        let d_f16 = std.f32.to_f16(d_f32)
+        let d_q = d_f16.to_f32()
+        let inv_d: f32 = if d_q != 0.0 && std.f32.is_finite(d_q) { 1.0 / d_q } else { 0.0 }
+
+        out.push_u16_le(d_f16.to_bits())
+        for j in 0..16 {
+            let x0 = row[base + j] * inv_d
+            let x1 = row[base + j + 16] * inv_d
+            let q0 = clamp_q4_nibble(std.f32.floor(x0 + 8.5))
+            let q1 = clamp_q4_nibble(std.f32.floor(x1 + 8.5))
+            out.push_byte((q1 << 4) | q0)
+        }
+    }
+}
+
+priv fn should_quantize_tensor(
+    name: str,
+    n_dims: u64,
+    ftype: u32,
+    ne0: u64,
+    numel: u64,
+    opts: ShrinkOptions,
+) -> bool {
+    if n_dims != 2 {
+        return false
+    }
+    if ftype == GGML_TYPE_Q4_0 {
+        return false
+    }
+    if ne0 % 32 != 0 || numel < opts.min_elements {
+        return false
+    }
+    if name.contains("conv1") || name.contains("conv2") || name.contains("positional_embedding") {
+        return false
+    }
+    if name.contains("token_embedding") && !opts.quantize_embeddings {
+        return false
+    }
+    ftype == GGML_TYPE_F32
+        || ftype == GGML_TYPE_F16
+        || ftype == GGML_TYPE_Q4_1
+        || ftype == GGML_TYPE_Q5_0
+        || ftype == GGML_TYPE_Q5_1
+        || ftype == GGML_TYPE_Q8_0
+}
+
+/// Compresses a Whisper GGML `.bin` model into mixed-precision Q4_0 in pure Blood.
+///
+/// Copies hparams, mel filterbank, and vocabulary verbatim. Preserves 1D tensors
+/// (biases, LayerNorm weights), `conv1`/`conv2`, `positional_embedding`, and small
+/// tensors (`numel < opts.min_elements` or `ne0 % 32 != 0`) verbatim without loss.
+/// Re-quantizes large 2D weight matrices (`F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`)
+/// — and optionally `decoder.token_embedding` — into compact `Q4_0` (18 bytes / 32 weights).
+pub fn shrink_ggml_q4_0(src: [u8], opts: ShrinkOptions) -> Vec<u8> fails { Error } {
+    let total = src.len()
+    let pos: u64 = 0
+
+    let magic = shrink_read_u32(src, pos)?
+    if magic != GGML_MAGIC {
+        fail .InvalidMagic { found: magic }
+    }
+    pos += 4
+
+    // Validate 11 hparams (first 10 non-negative, 11th is model ftype)
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_vocab")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_audio_ctx")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_audio_state")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_audio_head")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_audio_layer")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_text_ctx")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_text_state")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_text_head")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_text_layer")?
+    pos += 4
+    let _ = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_mels")?
+    pos += 4
+    let _ = shrink_read_i32(src, pos)?
+    pos += 4
+
+    // Validate mel filterbank
+    let n_mel_filters = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_mel")?
+    pos += 4
+    let n_fft_bins = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_fft")?
+    pos += 4
+    let rem_filters = total - pos
+    let n_filter_elems = shrink_checked_mul(n_mel_filters, n_fft_bins, rem_filters / 4)?
+    let filter_bytes = n_filter_elems * 4
+    if pos + filter_bytes > total {
+        fail .Truncated { need: pos + filter_bytes, have: total }
+    }
+    pos += filter_bytes
+
+    // Validate vocabulary
+    let n_vocab_tokens = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "n_vocab_tokens")?
+    pos += 4
+    for _ in 0..n_vocab_tokens {
+        let tok_len = shrink_read_u32(src, pos)?.to_u64()
+        pos += 4
+        if tok_len > total - pos {
+            fail .Truncated { need: pos + tok_len, have: total }
+        }
+        pos += tok_len
+    }
+
+    // Copy header + hparams + mel filters + vocab verbatim
+    let out = std.bytes.Bytes.with_capacity(total)
+    out.push_bytes(src[0..pos])
+
+    // Reusable row buffer for dequantize -> Q4_0 requantize
+    let row_buf = Vec.new<f32>()
+
+    while pos < total {
+        let hdr_start = pos
+        let n_dims_i = shrink_read_i32(src, pos)?
+        pos += 4
+        let name_len_i = shrink_read_i32(src, pos)?
+        pos += 4
+        let ftype_i = shrink_read_i32(src, pos)?
+        pos += 4
+
+        if n_dims_i <= 0 || n_dims_i > 4 {
+            fail .InvalidModel { reason: "invalid tensor n_dims: $n_dims_i" }
+        }
+        let n_dims = n_dims_i.to_u64()
+        let name_len = shrink_checked_pos_i32(name_len_i, "name_len")?
+        if ftype_i < 0 {
+            fail .UnsupportedTensorType { ftype: ftype_i, name: "" }
+        }
+        let ftype = ftype_i.to_u32()
+
+        let ne0: u64 = 1
+        let ne1: u64 = 1
+        let ne2: u64 = 1
+        let ne3: u64 = 1
+        for d in 0..n_dims {
+            let dim_v = shrink_checked_pos_i32(shrink_read_i32(src, pos)?, "dim")?
+            pos += 4
+            match d {
+                0 => { ne0 = dim_v }
+                1 => { ne1 = dim_v }
+                2 => { ne2 = dim_v }
+                _ => { ne3 = dim_v }
+            }
+        }
+
+        if name_len > total - pos {
+            fail .Truncated { need: pos + name_len, have: total }
+        }
+        let name = std.text.from_utf8_lossy(src[pos..pos + name_len])
+        pos += name_len
+
+        let .Some(bs) = ggml_type_block_size(ftype) else {
+            fail .UnsupportedTensorType { ftype: ftype_i, name: move name }
+        }
+        let .Some(ts) = ggml_type_size(ftype) else {
+            fail .UnsupportedTensorType { ftype: ftype_i, name: move name }
+        }
+        if ne0 % bs != 0 {
+            fail .InvalidShape { name: move name, expected: "ne0 multiple of block size" }
+        }
+
+        let rem_bytes = total - pos
+        let n_blocks_row = ne0 / bs
+        let row_bytes = shrink_checked_mul(n_blocks_row, ts, rem_bytes)?
+        let r12 = shrink_checked_mul(ne1, ne2, total + 1)?
+        let n_rows = shrink_checked_mul(r12, ne3, total + 1)?
+        let nbytes = shrink_checked_mul(n_rows, row_bytes, rem_bytes)?
+        if nbytes > total - pos {
+            fail .Truncated { need: pos + nbytes, have: total }
+        }
+
+        let data_pos = pos
+        let tensor_end = data_pos + nbytes
+        let numel = ne0 * n_rows
+
+        if !should_quantize_tensor(name, n_dims, ftype, ne0, numel, opts) {
+            out.push_bytes(src[hdr_start..tensor_end])
+        } else {
+            // Write tensor header with ftype = GGML_TYPE_Q4_0, keeping dims & raw name bytes verbatim
+            out.push_u32_le(n_dims_i.to_u32())
+            out.push_u32_le(name_len_i.to_u32())
+            out.push_u32_le(GGML_TYPE_Q4_0)
+            out.push_bytes(src[hdr_start + 12..data_pos])
+
+            if row_buf.len() < ne0 {
+                row_buf.reserve(ne0 - row_buf.len())
+                while row_buf.len() < ne0 {
+                    row_buf.push(0.0)
+                }
+            }
+
+            let info = TensorInfo {
+                offset: data_pos,
+                nbytes: nbytes,
+                ftype: ftype,
+                n_dims: n_dims.to_u32(),
+                ne0: ne0,
+                ne1: ne1,
+                ne2: ne2,
+                ne3: ne3,
+            }
+            for r in 0..n_rows {
+                dequant_row(src, info, r, mut row_buf[0..ne0])
+                quantize_row_q4_0(row_buf[0..ne0], mut out)
+            }
+        }
+
+        pos = tensor_end
+    }
+
+    std.bytes.Bytes.into_vec(move out)
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "phonema"
+    caps: []
+    test_caps: [.Scheduler]
+}
