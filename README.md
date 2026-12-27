@@ -79,7 +79,7 @@ Measured on a locked 80-clip multilingual Google FLEURS `test` subset (`20 EN / 
 
 Key takeaways:
 - **Zero-training compression (`Q4Balanced` + Zstd)**: drops `ggml-small-q5_1` by **-27.0%** (`181.28 MiB -> 132.41 MiB`) at virtually unchanged quality (`7.74%` WER, `3.59%` CER, `100%` language accuracy).
-- **Sub-4-bit compression (`HNF2_32`, 2.5 bpw)**: zero-shot 2.5-bit PTQ degrades WER severely, whereas **bit-exact `HNF2_32` QAT + teacher feature/KL distillation** (`Hnf2Qat` profile) recovers `97.05% -> 8.64%` WER (`3.35%` CER, `5.59%` IT, `3.85%` ES) while cutting size to **86.65 MiB** (**-52.2%** vs `Q5_1`, **-81.4%** vs `F16`) with all 12+12 layers and 99 languages intact.
+- **Sub-4-bit compression (`HNF2_32`, 2.5 bpw)**: zero-shot 2.5-bit PTQ degrades WER severely, whereas **bit-exact `HNF2_32` QAT + teacher feature/KL distillation** (`Hnf2Qat` profile) recovers `97.05% -> 8.64%` WER (`3.35%` CER, `5.59%` IT, `3.85%` ES) while cutting size to **86.65 MiB** (**-52.2%** vs `Q5_1`, **-81.4%** vs `F16`) with all 12+12 layers and 99 languages intact. Ready-to-use weights: [`Tomd7/whisper-small-phonema-hnf2-qat`](https://huggingface.co/Tomd7/whisper-small-phonema-hnf2-qat).
 
 ## Limits
 
