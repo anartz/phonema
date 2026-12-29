@@ -1,5 +1,7 @@
 # phonema
 
+[![BloodPkg](https://bloodpkg.org/badge/tedin7/phonema.svg)](https://bloodpkg.org/pkg/tedin7/phonema/)
+
 **100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor.**
 
 - **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism; zero external dependencies)
