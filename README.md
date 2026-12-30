@@ -19,8 +19,8 @@ blood pkg add github:tedin7/phonema@v0.2.0 --caps Scheduler
 ### Capabilities & Grants
 
 `phonema` declares `caps: [.Scheduler]` (zero `.Fs`, `.Net`, `.Process`, `.Env`, `.Stdio`, `.Tty`, `.Clock`, `.Random`, `.Db`, zero FFI, zero `unsafe`, zero external dependencies) and requires **no transitive grants**.
-- Sequential entry points (`load_model`, `transcribe`, `detect_language`, `shrink_ggml`, `shrink_ggml_q4_0`, `compress_model`, `decompress_model`) require zero services.
-- Parallel entry points (`transcribe_par`, `detect_language_par`) require caller-provided `std.tasks.Tasks` (`.Scheduler`), satisfied with `provide { std.tasks.PoolTasks }`.
+- Sequential entry points (`load_model`, `transcribe`, `encode_audio`, `decode_audio`, `detect_language`, `shrink_ggml`, `shrink_ggml_q4_0`, `compress_model`, `decompress_model`) require zero services.
+- Parallel entry points (`transcribe_par`, `encode_audio_par`, `decode_audio_par`, `detect_language_par`) require caller-provided `std.tasks.Tasks` (`.Scheduler`), satisfied with `provide { std.tasks.PoolTasks }`.
 
 ## Quickstart
 
@@ -44,6 +44,26 @@ pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult
     phonema.transcribe_par(model, pcm16k, opts)?
 }
 ```
+
+### Encode Once, Decode Many Times
+
+`encode_audio_par` runs the encoder once over up to 30 s of audio, and `decode_audio_par` can then be called as many times as needed with other options (`lang`, `translate_to_en`, `timestamps`, ...), without paying for the encoder again:
+
+```blood
+namespace app
+
+/// What was said, as it was said and in English.
+pub fn both(model: phonema.WhisperModel, pcm16k: [f32]) -> (str, str) needs { std.tasks.Tasks } fails { phonema.Error } {
+    let opts = phonema.TranscribeOptions.default()
+    let audio = phonema.encode_audio_par(model, pcm16k, opts)
+    let said = phonema.decode_audio_par(model, audio, opts)?
+    opts.translate_to_en = true
+    let english = phonema.decode_audio_par(model, audio, opts)?
+    (said.text, english.text)
+}
+```
+
+`encode_audio` and `decode_audio` are the same without `std.tasks.Tasks`. For audio longer than 30 s use `transcribe` / `transcribe_par`.
 
 ### Sub-4-Bit Mixed-Precision Compression & Zstd Archive
 

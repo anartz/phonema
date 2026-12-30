@@ -1191,7 +1191,6 @@ pub fn transcribe(
     pcm16k: [f32],
     opts: TranscribeOptions,
 ) -> TranscribeResult fails { Error } {
-    let hp = model.file.hparams
     let all_segments = Vec.new<Segment>()
     let detected_lang = if opts.lang == "auto" || opts.lang == "" { "en" } else { opts.lang.clone() }
     let lang_locked = opts.lang != "auto" && opts.lang != ""
@@ -1207,10 +1206,7 @@ pub fn transcribe(
         let chunk = pcm16k[sample_off..sample_off + chunk_len]
         let chunk_start_ms = (sample_off * 1000) / SAMPLE_RATE
 
-        let mel = log_mel_spectrogram(chunk, model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
-        let enc_ctx = compute_enc_ctx(hp, chunk_len, opts)
-        let enc_out = encode_seq(model, mel, enc_ctx)
-        let cross = precompute_cross_kv_seq(model, enc_out, enc_ctx)
+        let audio = encode_audio(model, chunk, opts)
 
         let chunk_opts = TranscribeOptions {
             lang: if lang_locked { detected_lang.clone() } else { opts.lang.clone() },
@@ -1220,7 +1216,7 @@ pub fn transcribe(
             audio_ctx: opts.audio_ctx,
             dynamic_audio_ctx: opts.dynamic_audio_ctx,
         }
-        let decoded = decode_chunk_seq(model, cross, chunk_opts, chunk_start_ms, chunk_len)?
+        let decoded = decode_chunk_seq(model, audio.cross, chunk_opts, chunk_start_ms, chunk_len)?
         if !lang_locked {
             detected_lang = decoded.detected_lang.clone()
             lang_locked = true
@@ -1251,7 +1247,6 @@ pub fn transcribe_par(
     pcm16k: [f32],
     opts: TranscribeOptions,
 ) -> TranscribeResult needs { std.tasks.Tasks } fails { Error } {
-    let hp = model.file.hparams
     let all_segments = Vec.new<Segment>()
     let detected_lang = if opts.lang == "auto" || opts.lang == "" { "en" } else { opts.lang.clone() }
     let lang_locked = opts.lang != "auto" && opts.lang != ""
@@ -1267,10 +1262,7 @@ pub fn transcribe_par(
         let chunk = pcm16k[sample_off..sample_off + chunk_len]
         let chunk_start_ms = (sample_off * 1000) / SAMPLE_RATE
 
-        let mel = log_mel_spectrogram(chunk, model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
-        let enc_ctx = compute_enc_ctx(hp, chunk_len, opts)
-        let enc_out = encode_par(model, mel, enc_ctx)
-        let cross = precompute_cross_kv_par(model, enc_out, enc_ctx)
+        let audio = encode_audio_par(model, chunk, opts)
 
         let chunk_opts = TranscribeOptions {
             lang: if lang_locked { detected_lang.clone() } else { opts.lang.clone() },
@@ -1280,7 +1272,7 @@ pub fn transcribe_par(
             audio_ctx: opts.audio_ctx,
             dynamic_audio_ctx: opts.dynamic_audio_ctx,
         }
-        let decoded = decode_chunk_par(model, cross, chunk_opts, chunk_start_ms, chunk_len)?
+        let decoded = decode_chunk_par(model, audio.cross, chunk_opts, chunk_start_ms, chunk_len)?
         if !lang_locked {
             detected_lang = decoded.detected_lang.clone()
             lang_locked = true
@@ -1302,6 +1294,52 @@ pub fn transcribe_par(
         text: move full_text,
         detected_lang: move detected_lang,
         segments: move all_segments,
+    }
+}
+
+/// Up to 30s of audio already run through the encoder, ready to be decoded any number of times.
+pub struct EncodedAudio {
+    priv cross: CrossKvCache
+    priv samples: u64
+}
+
+/// Runs the encoder over up to 30s of 16 kHz mono f32 PCM audio (sequential). Of `opts`, only `audio_ctx` and
+/// `dynamic_audio_ctx` matter here; the rest is read by `decode_audio`.
+pub fn encode_audio(model: WhisperModel, pcm16k: [f32], opts: TranscribeOptions) -> EncodedAudio {
+    let samples = if pcm16k.len() > CHUNK_SAMPLES { CHUNK_SAMPLES } else { pcm16k.len() }
+    let mel = log_mel_spectrogram(pcm16k[0..samples], model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
+    let enc_ctx = compute_enc_ctx(model.file.hparams, samples, opts)
+    let enc_out = encode_seq(model, mel, enc_ctx)
+    EncodedAudio { cross: precompute_cross_kv_seq(model, enc_out, enc_ctx), samples: samples }
+}
+
+/// Runs the encoder over up to 30s of 16 kHz mono f32 PCM audio (parallel). See `encode_audio`.
+pub fn encode_audio_par(model: WhisperModel, pcm16k: [f32], opts: TranscribeOptions) -> EncodedAudio needs { std.tasks.Tasks } {
+    let samples = if pcm16k.len() > CHUNK_SAMPLES { CHUNK_SAMPLES } else { pcm16k.len() }
+    let mel = log_mel_spectrogram(pcm16k[0..samples], model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
+    let enc_ctx = compute_enc_ctx(model.file.hparams, samples, opts)
+    let enc_out = encode_par(model, mel, enc_ctx)
+    EncodedAudio { cross: precompute_cross_kv_par(model, enc_out, enc_ctx), samples: samples }
+}
+
+/// Decodes audio encoded with the same `model` (sequential). It can be called again with other options, such as
+/// another `lang`, `translate_to_en` or `timestamps`, without running the encoder again.
+pub fn decode_audio(model: WhisperModel, audio: EncodedAudio, opts: TranscribeOptions) -> TranscribeResult fails { Error } {
+    let decoded = decode_chunk_seq(model, audio.cross, opts, 0, audio.samples)?
+    TranscribeResult {
+        text: join_segments_text(decoded.segments),
+        detected_lang: decoded.detected_lang.clone(),
+        segments: decoded.segments.clone(),
+    }
+}
+
+/// Decodes audio encoded with the same `model` (parallel). See `decode_audio`.
+pub fn decode_audio_par(model: WhisperModel, audio: EncodedAudio, opts: TranscribeOptions) -> TranscribeResult needs { std.tasks.Tasks } fails { Error } {
+    let decoded = decode_chunk_par(model, audio.cross, opts, 0, audio.samples)?
+    TranscribeResult {
+        text: join_segments_text(decoded.segments),
+        detected_lang: decoded.detected_lang.clone(),
+        segments: decoded.segments.clone(),
     }
 }
 
