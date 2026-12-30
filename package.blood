@@ -1,4 +1,5 @@
 Package {
     name: "phonema"
+    toolchain: "0.0.28"
     caps: [.Scheduler]
 }
