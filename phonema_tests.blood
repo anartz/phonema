@@ -441,13 +441,14 @@ priv fn append_f16_tensor(
     }
 }
 
-priv fn build_synthetic_whisper_ggml() -> Vec<u8> {
-    // Tiny valid Whisper model: n_vocab=64, d=32, 1 enc layer, 1 dec layer, n_mels=4, ctx=4
+priv fn build_synthetic_whisper_ggml() -> Vec<u8> { build_synthetic_whisper_ggml_ctx(4) }
+
+priv fn build_synthetic_whisper_ggml_ctx(n_ctx: u64) -> Vec<u8> {
+    // Tiny valid Whisper model: n_vocab=64, d=32, 1 enc layer, 1 dec layer, n_mels=4, ctx=n_ctx
     let d: u64 = 32
     let ffn: u64 = 64
     let n_vocab: u64 = 64
     let n_mels: u64 = 4
-    let n_ctx: u64 = 4
 
     let b = std.bytes.Bytes.new()
     b.push_u32_le(GGML_MAGIC)
@@ -3153,4 +3154,157 @@ test "detect_loop_catches_12tok_clause_and_80tok_multibyte_sentence" {
         clean.push(3000 + k)
     }
     assert(detect_loop(clean) == 0)
+}
+
+/// A synthetic model with room to decode, as an English-only one whose special tokens fit in its vocabulary.
+priv fn synthetic_speech_model() -> WhisperModel fails { Error } {
+    let model = load_model(build_synthetic_whisper_51865_custom(51864, 32, 1, 32, 1, 32, 32))?
+    model.file.n_vocab_tokens = 2
+    model.file.vocab_offsets = [0, 2, 3]
+    model.tokens = SpecialTokens {
+        is_multilingual: false,
+        num_languages: 1,
+        eot: 2,
+        sot: 3,
+        translate: 4,
+        transcribe: 5,
+        solm: 6,
+        prev: 7,
+        nosp: 8,
+        not: 9,
+        beg: 10,
+    }
+    model
+}
+
+priv fn synthetic_tone(samples: u64) -> Vec<f32> {
+    let pcm = Vec.with_capacity<f32>(samples)
+    for i in 0..samples { pcm.push(((i % 37).to_f32() - 18.0) * 0.02) }
+    pcm
+}
+
+priv fn same_result(a: TranscribeResult, b: TranscribeResult) -> bool {
+    if a.text != b.text || a.detected_lang != b.detected_lang || a.segments.len() != b.segments.len() { return false }
+    for i in 0..a.segments.len() {
+        if a.segments[i].start_ms != b.segments[i].start_ms || a.segments[i].end_ms != b.segments[i].end_ms { return false }
+        if a.segments[i].text != b.segments[i].text { return false }
+    }
+    true
+}
+
+test "encode_audio_once_and_decode_many_matches_transcribe" {
+    let model = synthetic_speech_model()?
+    let pcm = synthetic_tone(16000)
+    let timed = TranscribeOptions.default()
+    timed.max_tokens = 12
+    let plain = TranscribeOptions.default()
+    plain.max_tokens = 5
+    plain.timestamps = false
+
+    let audio = encode_audio(model, pcm, timed)
+    let first = decode_audio(model, audio, timed)?
+    assert(!first.text.is_empty())
+    assert(same_result(first, transcribe(model, pcm, timed)?))
+    assert(same_result(decode_audio(model, audio, plain)?, transcribe(model, pcm, plain)?))
+    // Decoding leaves the encoded audio as it was.
+    assert(same_result(decode_audio(model, audio, timed)?, first))
+
+    provide { std.tasks.PoolTasks } {
+        let audio_par = encode_audio_par(model, pcm, timed)
+        assert(same_result(decode_audio_par(model, audio_par, timed)?, transcribe_par(model, pcm, timed)?))
+        assert(same_result(decode_audio_par(model, audio_par, plain)?, transcribe_par(model, pcm, plain)?))
+    }
+}
+
+test "initial_prompt_tokens_take_longest_pieces_and_keep_the_end" {
+    let model = load_model(build_synthetic_whisper_51865_custom(51864, 4, 1, 12, 1, 4, 12))?
+    model.file.n_vocab_tokens = 2
+    model.file.vocab_offsets = [0, 2, 3]
+    assert(prompt_tokens(model, "").is_empty())
+    assert(prompt_tokens(model, " \n").is_empty())
+    assert(prompt_tokens(model, "hi!hi") == [0, 1, 0])
+    // This vocabulary has just "hi" and "!": the rest is left out.
+    assert(prompt_tokens(model, "¿hi, hñ!") == [0, 1])
+    // At most 12 / 2 - 1, and the last ones.
+    assert(prompt_tokens(model, "hihihi!!!!") == [0, 1, 1, 1, 1])
+}
+
+test "initial_prompt_tokens_write_any_text" {
+    let model = load_model(build_synthetic_whisper_51865_custom(51864, 4, 1, 128, 1, 4, 128))?
+    // As in a real vocabulary: every byte, and some longer pieces, also with half a letter.
+    let pieces: Vec<Vec<u8>> = []
+    for b in 0..256 { pieces.push([b.to_u8()]) }
+    for longer in [" h", " hola", "ola", "ñ", "語"] { pieces.push(std.bytes.of_str(longer)) }
+    pieces.push([0xe6, 0x97])
+    model.tokens.eot = pieces.len()
+    model.file.n_vocab_tokens = pieces.len()
+    model.file.vocab_bytes.clear()
+    model.file.vocab_offsets = [0]
+    for piece in pieces {
+        model.file.vocab_bytes.push_bytes(piece)
+        model.file.vocab_offsets.push(model.file.vocab_bytes.len())
+    }
+    for text in ["hola, ñu", "日本語 ¿qué?", "h\0i 🎤"] {
+        assert(detokenize(model, prompt_tokens(model, text)) == " $text")
+    }
+    assert(prompt_tokens(model, "hola") == [257])
+    assert(prompt_tokens(model, "日語") == [0x20, 261, 0xa5, 260])
+}
+
+test "initial_prompt_goes_before_what_is_decoded" {
+    let model = synthetic_speech_model()?
+    // Positions weigh enough here for what is decoded to depend on what goes before.
+    for i in 0..model.d_pos_emb.len() { model.d_pos_emb[i] = model.d_pos_emb[i] * 8.0 * (1.0 + (i / 32).to_f32()) }
+    let pcm = synthetic_tone(16000)
+    let opts = TranscribeOptions.default()
+    opts.timestamps = false
+    let audio = encode_audio(model, pcm, opts)
+    let bare = decode_audio(model, audio, opts)?
+    opts.initial_prompt = "  "
+    assert(same_result(decode_audio(model, audio, opts)?, bare))
+    // The last one fills its half of the context.
+    for prompt in ["hi!hi!hi!", "hi!".repeat(40)] {
+        opts.initial_prompt = prompt.clone()
+        let prompted = decode_audio(model, audio, opts)?
+        assert(prompt.len() > 9 || prompted.text != bare.text)
+        assert(same_result(prompted, transcribe(model, pcm, opts)?))
+        provide { std.tasks.PoolTasks } {
+            assert(same_result(decode_audio_par(model, encode_audio_par(model, pcm, opts), opts)?, transcribe_par(model, pcm, opts)?))
+        }
+    }
+}
+
+test "encode_decode_audio_hardening_empty_silence_and_shape_mismatch" {
+    let model = synthetic_speech_model()?
+    let opts = TranscribeOptions.default()
+    opts.max_tokens = 8
+
+    // 1. Empty audio returns empty TranscribeResult without running encoder
+    let empty_pcm: Vec<f32> = []
+    let empty_enc = encode_audio(model, empty_pcm, opts)
+    let empty_res = decode_audio(model, empty_enc, opts)?
+    assert(empty_res.text == "")
+    assert(empty_res.segments.is_empty())
+
+    // 2. Digital silence matches transcribe() short-circuit when no_speech_threshold is active
+    let silent = Vec.filled<f32>(16000, 0.0)
+    let sil_enc = encode_audio(model, silent, opts)
+    let sil_res = decode_audio(model, sil_enc, opts)?
+    assert(sil_res.text == "")
+    assert(same_result(sil_res, transcribe(model, silent, opts)?))
+
+    // 3. Decoding with a different model shape fails cleanly with Error.InvalidShape
+    let other = synthetic_speech_model()?
+    other.file.hparams.n_text_state = model.file.hparams.n_text_state + 16
+    let tone = synthetic_tone(8000)
+    let tone_enc = encode_audio(model, tone, opts)
+    let mismatched = try decode_audio(other, tone_enc, opts)
+    assert(mismatched is .Err(.InvalidShape { .. }))
+
+    provide { std.tasks.PoolTasks } {
+        let par_empty = decode_audio_par(model, encode_audio_par(model, empty_pcm, opts), opts)?
+        assert(par_empty.text == "")
+        let par_mis = try decode_audio_par(other, tone_enc, opts)
+        assert(par_mis is .Err(.InvalidShape { .. }))
+    }
 }

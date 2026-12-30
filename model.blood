@@ -112,6 +112,9 @@ pub struct TranscribeOptions {
     pub no_speech_threshold: f32 = 0.6
     /// Companion average token log-probability threshold for silence rejection (default -1.0).
     pub logprob_threshold: f32 = -1.0
+    /// Text taken as said just before the audio: spelling of names, style, vocabulary ("" = none). It goes with every
+    /// 30-second chunk. Only its last n_text_ctx / 2 - 1 tokens are used, and they leave less room for max_tokens.
+    pub initial_prompt: str = ""
 }
 
 pub fn TranscribeOptions.default() -> TranscribeOptions {
@@ -128,6 +131,7 @@ pub fn TranscribeOptions.default() -> TranscribeOptions {
         utf8_guard: true,
         no_speech_threshold: 0.6,
         logprob_threshold: -1.0,
+        initial_prompt: "",
     }
 }
 
@@ -1021,6 +1025,49 @@ pub fn detokenize(model: WhisperModel, token_ids: [u64]) -> str {
     }
 }
 
+/// Tokens of an initial prompt, with the leading space Whisper expects: at each position, the longest vocabulary entry
+/// that fits. It compares bytes, so any text can be written with it. Only the last n_text_ctx / 2 - 1 tokens are kept.
+priv fn prompt_tokens(model: WhisperModel, prompt: str) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    if prompt.trim().is_empty() {
+        return out
+    }
+    let file = model.file
+    if file.vocab_offsets.len() <= 1 {
+        return out
+    }
+    let spaced = " ${prompt.trim()}"
+    let text = std.bytes.of_str(spaced)
+    let max_off = file.vocab_offsets.len() - 1
+    let n_toks0 = if model.tokens.eot < file.n_vocab_tokens { model.tokens.eot } else { file.n_vocab_tokens }
+    let n_toks = if n_toks0 < max_off { n_toks0 } else { max_off }
+    let at: u64 = 0
+    while at < text.len() {
+        let best_len: u64 = 0
+        let best_tok: u64 = 0
+        for tok in 0..n_toks {
+            let start = file.vocab_offsets[tok]
+            let end = file.vocab_offsets[tok + 1]
+            if end <= start || end > file.vocab_bytes.len() {
+                continue
+            }
+            let len = end - start
+            if len > best_len && at + len <= text.len() && file.vocab_bytes[start] == text[at] && file.vocab_bytes[start..end] == text[at..at + len] {
+                best_len = len
+                best_tok = tok
+            }
+        }
+        if best_len > 0 {
+            out.push(best_tok)
+            at += best_len
+        } else {
+            at += 1
+        }
+    }
+    let max = if model.file.hparams.n_text_ctx > 2 { model.file.hparams.n_text_ctx / 2 - 1 } else { 0 }
+    if out.len() > max { out[out.len() - max..].to_vec() } else { out }
+}
+
 /// Detects trailing repetition loops in recently generated non-timestamp tokens.
 /// Calibrated for 2-3 tok/char byte-split scripts (gu, lo, my, bo, am, ka, bn, ml, km, te, si, kn):
 /// - Period `1..=2` repeated 5x consecutively -> truncates `4 * p` duplicate tokens.
@@ -1815,6 +1862,15 @@ priv fn decode_chunk_seq(
 
     // Step 0: feed <|startoftranscript|>
     let pos: u64 = 0
+    let prompt = prompt_tokens(model, opts.initial_prompt)
+    if !prompt.is_empty() && toks.prev < hp.n_vocab && prompt.len() + 5 < hp.n_text_ctx {
+        decode_step_seq(model, cross, mut st, toks.prev, pos, false)
+        pos += 1
+        for tok in prompt {
+            decode_step_seq(model, cross, mut st, tok, pos, false)
+            pos += 1
+        }
+    }
     let need_lang_logits = toks.is_multilingual && (opts.lang == "auto" || opts.lang == "")
     let want_nosp = opts.no_speech_threshold > 0.0 && opts.no_speech_threshold < 1.0
     decode_step_seq(model, cross, mut st, toks.sot, pos, need_lang_logits || !toks.is_multilingual || want_nosp)
@@ -1978,6 +2034,15 @@ priv fn decode_chunk_par(
     let st = init_decoder_state(model, cross.enc_ctx)
 
     let pos: u64 = 0
+    let prompt = prompt_tokens(model, opts.initial_prompt)
+    if !prompt.is_empty() && toks.prev < hp.n_vocab && prompt.len() + 5 < hp.n_text_ctx {
+        decode_step_par(model, cross, mut st, toks.prev, pos, false)
+        pos += 1
+        for tok in prompt {
+            decode_step_par(model, cross, mut st, tok, pos, false)
+            pos += 1
+        }
+    }
     let need_lang_logits = toks.is_multilingual && (opts.lang == "auto" || opts.lang == "")
     let want_nosp = opts.no_speech_threshold > 0.0 && opts.no_speech_threshold < 1.0
     decode_step_par(model, cross, mut st, toks.sot, pos, need_lang_logits || !toks.is_multilingual || want_nosp)
@@ -2169,7 +2234,6 @@ pub fn transcribe(
     pcm16k: [f32],
     opts: TranscribeOptions,
 ) -> TranscribeResult fails { Error } {
-    let hp = model.file.hparams
     let all_segments = Vec.new<Segment>()
     let detected_lang = if opts.lang == "auto" || opts.lang == "" { "en" } else { opts.lang.clone() }
     let lang_locked = opts.lang != "auto" && opts.lang != ""
@@ -2190,10 +2254,7 @@ pub fn transcribe(
             continue
         }
 
-        let mel = log_mel_spectrogram(chunk, model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
-        let enc_ctx = compute_enc_ctx(hp, chunk_len, opts)
-        let enc_out = encode_seq(model, mel, enc_ctx)
-        let cross = precompute_cross_kv_seq(model, enc_out, enc_ctx)
+        let audio = encode_audio(model, chunk, opts)
 
         let chunk_opts = TranscribeOptions {
             lang: if lang_locked { detected_lang.clone() } else { opts.lang.clone() },
@@ -2208,8 +2269,9 @@ pub fn transcribe(
             utf8_guard: opts.utf8_guard,
             no_speech_threshold: opts.no_speech_threshold,
             logprob_threshold: opts.logprob_threshold,
+            initial_prompt: opts.initial_prompt.clone(),
         }
-        let decoded = decode_chunk_seq(model, cross, chunk_opts, chunk_start_ms, chunk_len)?
+        let decoded = decode_chunk_seq(model, audio.cross, chunk_opts, chunk_start_ms, chunk_len)?
         if !lang_locked {
             detected_lang = decoded.detected_lang.clone()
             if decoded.segments.len() > 0 {
@@ -2235,7 +2297,6 @@ pub fn transcribe_par(
     pcm16k: [f32],
     opts: TranscribeOptions,
 ) -> TranscribeResult needs { std.tasks.Tasks } fails { Error } {
-    let hp = model.file.hparams
     let all_segments = Vec.new<Segment>()
     let detected_lang = if opts.lang == "auto" || opts.lang == "" { "en" } else { opts.lang.clone() }
     let lang_locked = opts.lang != "auto" && opts.lang != ""
@@ -2256,10 +2317,7 @@ pub fn transcribe_par(
             continue
         }
 
-        let mel = log_mel_spectrogram(chunk, model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
-        let enc_ctx = compute_enc_ctx(hp, chunk_len, opts)
-        let enc_out = encode_par(model, mel, enc_ctx)
-        let cross = precompute_cross_kv_par(model, enc_out, enc_ctx)
+        let audio = encode_audio_par(model, chunk, opts)
 
         let chunk_opts = TranscribeOptions {
             lang: if lang_locked { detected_lang.clone() } else { opts.lang.clone() },
@@ -2274,8 +2332,9 @@ pub fn transcribe_par(
             utf8_guard: opts.utf8_guard,
             no_speech_threshold: opts.no_speech_threshold,
             logprob_threshold: opts.logprob_threshold,
+            initial_prompt: opts.initial_prompt.clone(),
         }
-        let decoded = decode_chunk_par(model, cross, chunk_opts, chunk_start_ms, chunk_len)?
+        let decoded = decode_chunk_par(model, audio.cross, chunk_opts, chunk_start_ms, chunk_len)?
         if !lang_locked {
             detected_lang = decoded.detected_lang.clone()
             if decoded.segments.len() > 0 {
@@ -2292,6 +2351,113 @@ pub fn transcribe_par(
         text: move full_text,
         detected_lang: move detected_lang,
         segments: move all_segments,
+    }
+}
+
+/// Up to 30s of audio already run through the encoder, ready to be decoded any number of times.
+pub struct EncodedAudio {
+    priv cross: CrossKvCache
+    priv samples: u64
+    priv n_text_layer: u64
+    priv n_text_state: u64
+    priv is_digital_silence: bool
+}
+
+/// Runs the encoder over up to 30s of 16 kHz mono f32 PCM audio (sequential). Of `opts`, only `audio_ctx` and
+/// `dynamic_audio_ctx` matter here; the rest is read by `decode_audio`.
+pub fn encode_audio(model: WhisperModel, pcm16k: [f32], opts: TranscribeOptions) -> EncodedAudio {
+    let hp = model.file.hparams
+    let samples = if pcm16k.len() > CHUNK_SAMPLES { CHUNK_SAMPLES } else { pcm16k.len() }
+    if samples == 0 {
+        return EncodedAudio {
+            cross: CrossKvCache { k: Vec.new<f32>(), v: Vec.new<f32>(), enc_ctx: 0 },
+            samples: 0,
+            n_text_layer: hp.n_text_layer,
+            n_text_state: hp.n_text_state,
+            is_digital_silence: true,
+        }
+    }
+    let chunk = pcm16k[0..samples]
+    let is_sil = chunk_is_digital_silence(chunk)
+    let mel = log_mel_spectrogram(chunk, model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
+    let enc_ctx = compute_enc_ctx(hp, samples, opts)
+    let enc_out = encode_seq(model, mel, enc_ctx)
+    EncodedAudio {
+        cross: precompute_cross_kv_seq(model, enc_out, enc_ctx),
+        samples: samples,
+        n_text_layer: hp.n_text_layer,
+        n_text_state: hp.n_text_state,
+        is_digital_silence: is_sil,
+    }
+}
+
+/// Runs the encoder over up to 30s of 16 kHz mono f32 PCM audio (parallel). See `encode_audio`.
+pub fn encode_audio_par(model: WhisperModel, pcm16k: [f32], opts: TranscribeOptions) -> EncodedAudio needs { std.tasks.Tasks } {
+    let hp = model.file.hparams
+    let samples = if pcm16k.len() > CHUNK_SAMPLES { CHUNK_SAMPLES } else { pcm16k.len() }
+    if samples == 0 {
+        return EncodedAudio {
+            cross: CrossKvCache { k: Vec.new<f32>(), v: Vec.new<f32>(), enc_ctx: 0 },
+            samples: 0,
+            n_text_layer: hp.n_text_layer,
+            n_text_state: hp.n_text_state,
+            is_digital_silence: true,
+        }
+    }
+    let chunk = pcm16k[0..samples]
+    let is_sil = chunk_is_digital_silence(chunk)
+    let mel = log_mel_spectrogram(chunk, model.file.filters, model.file.n_mel_filters, model.file.n_fft_bins)
+    let enc_ctx = compute_enc_ctx(hp, samples, opts)
+    let enc_out = encode_par(model, mel, enc_ctx)
+    EncodedAudio {
+        cross: precompute_cross_kv_par(model, enc_out, enc_ctx),
+        samples: samples,
+        n_text_layer: hp.n_text_layer,
+        n_text_state: hp.n_text_state,
+        is_digital_silence: is_sil,
+    }
+}
+
+/// Decodes audio encoded with the same `model` (sequential). It can be called again with other options, such as
+/// another `lang`, `translate_to_en` or `timestamps`, without running the encoder again.
+pub fn decode_audio(model: WhisperModel, audio: EncodedAudio, opts: TranscribeOptions) -> TranscribeResult fails { Error } {
+    let hp = model.file.hparams
+    if audio.n_text_layer != hp.n_text_layer || audio.n_text_state != hp.n_text_state {
+        fail .InvalidShape {
+            name: "EncodedAudio",
+            expected: "audio encoded with matching n_text_layer and n_text_state",
+        }
+    }
+    if audio.samples == 0 || (audio.is_digital_silence && opts.no_speech_threshold > 0.0 && opts.no_speech_threshold < 1.0) {
+        let detected_lang = if opts.lang == "auto" || opts.lang == "" { "en" } else { opts.lang.clone() }
+        return TranscribeResult { text: "", detected_lang: move detected_lang, segments: Vec.new<Segment>() }
+    }
+    let decoded = decode_chunk_seq(model, audio.cross, opts, 0, audio.samples)?
+    TranscribeResult {
+        text: join_segments_text(decoded.segments, decoded.detected_lang),
+        detected_lang: decoded.detected_lang.clone(),
+        segments: decoded.segments.clone(),
+    }
+}
+
+/// Decodes audio encoded with the same `model` (parallel). See `decode_audio`.
+pub fn decode_audio_par(model: WhisperModel, audio: EncodedAudio, opts: TranscribeOptions) -> TranscribeResult needs { std.tasks.Tasks } fails { Error } {
+    let hp = model.file.hparams
+    if audio.n_text_layer != hp.n_text_layer || audio.n_text_state != hp.n_text_state {
+        fail .InvalidShape {
+            name: "EncodedAudio",
+            expected: "audio encoded with matching n_text_layer and n_text_state",
+        }
+    }
+    if audio.samples == 0 || (audio.is_digital_silence && opts.no_speech_threshold > 0.0 && opts.no_speech_threshold < 1.0) {
+        let detected_lang = if opts.lang == "auto" || opts.lang == "" { "en" } else { opts.lang.clone() }
+        return TranscribeResult { text: "", detected_lang: move detected_lang, segments: Vec.new<Segment>() }
+    }
+    let decoded = decode_chunk_par(model, audio.cross, opts, 0, audio.samples)?
+    TranscribeResult {
+        text: join_segments_text(decoded.segments, decoded.detected_lang),
+        detected_lang: decoded.detected_lang.clone(),
+        segments: decoded.segments.clone(),
     }
 }
 
