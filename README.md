@@ -47,7 +47,7 @@ pub fn run(move model_bytes: Vec<u8>, pcm16k: [f32]) -> phonema.TranscribeResult
 
 ### Encode Once, Decode Many Times
 
-`encode_audio_par` runs the encoder once over up to 30 s of audio, and `decode_audio_par` can then be called as many times as needed with other options (`lang`, `translate_to_en`, `timestamps`, ...), without paying for the encoder again:
+`encode_audio_par` runs the encoder once over up to 30 s of audio, and `decode_audio_par` can then be called as many times as needed with other options (`lang`, `translate_to_en`, `timestamps`, `initial_prompt`, ...), without paying for the encoder again:
 
 ```blood
 namespace app
@@ -64,6 +64,20 @@ pub fn both(model: phonema.WhisperModel, pcm16k: [f32]) -> (str, str) needs { st
 ```
 
 `encode_audio` and `decode_audio` are the same without `std.tasks.Tasks`. For audio longer than 30 s use `transcribe` / `transcribe_par`.
+
+### Initial Prompt
+
+`initial_prompt` is text the model takes as said just before the audio, so it tends to write as it is written there: names, technical words, punctuation. Up to half of the text context is used (its last 223 tokens in Whisper models).
+
+```blood
+namespace app
+
+pub fn with_names() -> phonema.TranscribeOptions {
+    let opts = phonema.TranscribeOptions.default()
+    opts.initial_prompt = "FindStep, TextField, phonema."
+    opts
+}
+```
 
 ### Sub-4-Bit Mixed-Precision Compression & Zstd Archive
 

@@ -91,6 +91,9 @@ pub struct TranscribeOptions {
     /// If true and audio_ctx == 0 (on 80-mel v1/v2 models), shrink encoder context for short audio clips.
     /// Automatically disabled on 128-mel v3 / large-v3-turbo models unless `audio_ctx` is explicitly set.
     pub dynamic_audio_ctx: bool
+    /// Text taken as said just before the audio: spelling of names, style, vocabulary ("" = none). It goes with every
+    /// 30-second chunk. Only its last n_text_ctx / 2 - 1 tokens are used, and they leave less room for max_tokens.
+    pub initial_prompt: str = ""
 }
 
 pub fn TranscribeOptions.default() -> TranscribeOptions {
@@ -715,6 +718,40 @@ pub fn detokenize(model: WhisperModel, token_ids: [u64]) -> str {
     std.text.from_utf8_lossy(raw)
 }
 
+/// Tokens of an initial prompt, with the leading space Whisper expects: at each position, the longest vocabulary entry
+/// that fits. It compares bytes, so any text can be written with it. Only the last n_text_ctx / 2 - 1 tokens are kept.
+priv fn prompt_tokens(model: WhisperModel, prompt: str) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    if prompt.trim().is_empty() {
+        return out
+    }
+    let spaced = " ${prompt.trim()}"
+    let text = std.bytes.of_str(spaced)
+    let file = model.file
+    let n_toks = if model.tokens.eot < file.n_vocab_tokens { model.tokens.eot } else { file.n_vocab_tokens }
+    let at: u64 = 0
+    while at < text.len() {
+        let best_len: u64 = 0
+        let best_tok: u64 = 0
+        for tok in 0..n_toks {
+            let start = file.vocab_offsets[tok]
+            let len = file.vocab_offsets[tok + 1] - start
+            if len > best_len && at + len <= text.len() && file.vocab_bytes[start] == text[at] && file.vocab_bytes[start..start + len] == text[at..at + len] {
+                best_len = len
+                best_tok = tok
+            }
+        }
+        if best_len > 0 {
+            out.push(best_tok)
+            at += best_len
+        } else {
+            at += 1
+        }
+    }
+    let max = if model.file.hparams.n_text_ctx > 2 { model.file.hparams.n_text_ctx / 2 - 1 } else { 0 }
+    if out.len() > max { out[out.len() - max..].to_vec() } else { out }
+}
+
 /// Detects trailing repetition loops in recently generated non-timestamp tokens.
 /// Returns the number of trailing duplicate tokens to truncate, or `0` if no loop is detected:
 /// - Period `1..=4` repeated 3x consecutively (`3 * p` tokens) -> truncates `2 * p` duplicate tokens.
@@ -958,6 +995,15 @@ priv fn decode_chunk_seq(
 
     // Step 0: feed <|startoftranscript|>
     let pos: u64 = 0
+    let prompt = prompt_tokens(model, opts.initial_prompt)
+    if !prompt.is_empty() {
+        decode_step_seq(model, cross, mut st, toks.prev, pos, false)
+        pos += 1
+        for tok in prompt {
+            decode_step_seq(model, cross, mut st, tok, pos, false)
+            pos += 1
+        }
+    }
     let need_lang_logits = toks.is_multilingual && (opts.lang == "auto" || opts.lang == "")
     decode_step_seq(model, cross, mut st, toks.sot, pos, need_lang_logits || !toks.is_multilingual)
     pos += 1
@@ -1071,6 +1117,15 @@ priv fn decode_chunk_par(
     let st = init_decoder_state(model, cross.enc_ctx)
 
     let pos: u64 = 0
+    let prompt = prompt_tokens(model, opts.initial_prompt)
+    if !prompt.is_empty() {
+        decode_step_par(model, cross, mut st, toks.prev, pos, false)
+        pos += 1
+        for tok in prompt {
+            decode_step_par(model, cross, mut st, tok, pos, false)
+            pos += 1
+        }
+    }
     let need_lang_logits = toks.is_multilingual && (opts.lang == "auto" || opts.lang == "")
     decode_step_par(model, cross, mut st, toks.sot, pos, need_lang_logits || !toks.is_multilingual)
     pos += 1
@@ -1215,6 +1270,7 @@ pub fn transcribe(
             max_tokens: opts.max_tokens,
             audio_ctx: opts.audio_ctx,
             dynamic_audio_ctx: opts.dynamic_audio_ctx,
+            initial_prompt: opts.initial_prompt.clone(),
         }
         let decoded = decode_chunk_seq(model, audio.cross, chunk_opts, chunk_start_ms, chunk_len)?
         if !lang_locked {
@@ -1271,6 +1327,7 @@ pub fn transcribe_par(
             max_tokens: opts.max_tokens,
             audio_ctx: opts.audio_ctx,
             dynamic_audio_ctx: opts.dynamic_audio_ctx,
+            initial_prompt: opts.initial_prompt.clone(),
         }
         let decoded = decode_chunk_par(model, audio.cross, chunk_opts, chunk_start_ms, chunk_len)?
         if !lang_locked {

@@ -1387,3 +1387,59 @@ test "encode_audio_once_and_decode_many_matches_transcribe" {
         assert(same_result(decode_audio_par(model, audio_par, plain)?, transcribe_par(model, pcm, plain)?))
     }
 }
+
+test "initial_prompt_tokens_take_longest_pieces_and_keep_the_end" {
+    let model = load_model(build_synthetic_whisper_ggml_ctx(12))?
+    assert(prompt_tokens(model, "").is_empty())
+    assert(prompt_tokens(model, " \n").is_empty())
+    assert(prompt_tokens(model, "hi!hi") == [0, 1, 0])
+    // This vocabulary has just "hi" and "!": the rest is left out.
+    assert(prompt_tokens(model, "¿hi, hñ!") == [0, 1])
+    // At most 12 / 2 - 1, and the last ones.
+    assert(prompt_tokens(model, "hihihi!!!!") == [0, 1, 1, 1, 1])
+}
+
+test "initial_prompt_tokens_write_any_text" {
+    let model = load_model(build_synthetic_whisper_ggml_ctx(128))?
+    // As in a real vocabulary: every byte, and some longer pieces, also with half a letter.
+    let pieces: Vec<Vec<u8>> = []
+    for b in 0..256 { pieces.push([b.to_u8()]) }
+    for longer in [" h", " hola", "ola", "ñ", "語"] { pieces.push(std.bytes.of_str(longer)) }
+    pieces.push([0xe6, 0x97])
+    model.tokens.eot = pieces.len()
+    model.file.n_vocab_tokens = pieces.len()
+    model.file.vocab_bytes.clear()
+    model.file.vocab_offsets = [0]
+    for piece in pieces {
+        model.file.vocab_bytes.push_bytes(piece)
+        model.file.vocab_offsets.push(model.file.vocab_bytes.len())
+    }
+    for text in ["hola, ñu", "日本語 ¿qué?", "h\0i 🎤"] {
+        assert(detokenize(model, prompt_tokens(model, text)) == " $text")
+    }
+    assert(prompt_tokens(model, "hola") == [257])
+    assert(prompt_tokens(model, "日語") == [0x20, 261, 0xa5, 260])
+}
+
+test "initial_prompt_goes_before_what_is_decoded" {
+    let model = synthetic_speech_model()?
+    // Positions weigh enough here for what is decoded to depend on what goes before.
+    for i in 0..model.d_pos_emb.len() { model.d_pos_emb[i] = model.d_pos_emb[i] * 8.0 * (1.0 + (i / 32).to_f32()) }
+    let pcm = synthetic_tone(16000)
+    let opts = TranscribeOptions.default()
+    opts.timestamps = false
+    let audio = encode_audio(model, pcm, opts)
+    let bare = decode_audio(model, audio, opts)?
+    opts.initial_prompt = "  "
+    assert(same_result(decode_audio(model, audio, opts)?, bare))
+    // The last one fills its half of the context.
+    for prompt in ["hi!hi!hi!", "hi!".repeat(40)] {
+        opts.initial_prompt = prompt.clone()
+        let prompted = decode_audio(model, audio, opts)?
+        assert(prompt.len() > 9 || prompted.text != bare.text)
+        assert(same_result(prompted, transcribe(model, pcm, opts)?))
+        provide { std.tasks.PoolTasks } {
+            assert(same_result(decode_audio_par(model, encode_audio_par(model, pcm, opts), opts)?, transcribe_par(model, pcm, opts)?))
+        }
+    }
+}
