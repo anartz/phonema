@@ -50,7 +50,7 @@
 ## Installation
 
 ```sh
-blood pkg add github:tedin7/phonema@v0.3.1 --caps Scheduler
+blood pkg add github:tedin7/phonema@v0.3.2 --caps Scheduler
 ```
 
 ## You need | You write
