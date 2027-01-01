@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>phonema — Pure-Blood Whisper GGML Speech-to-Text &amp; Sub-4-Bit Compressor</title>
+<meta name="description" content="100% pure-Blood Whisper GGML speech-to-text inference engine and 2.5-bit Walsh-Hadamard model compressor. Zero host I/O, zero C/C++, zero FFI, zero unsafe.">
+<link rel="canonical" href="https://tedin7.github.io/phonema/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="phonema — Pure-Blood Whisper GGML STT &amp; Sub-4-Bit Compressor">
+<meta property="og:description" content="99+ languages, RFC 3629 UTF-8 FSA masking, 93.4 MiB 2.5-bit QAT whisper-small, zero FFI, zero unsafe.">
+<meta property="og:url" content="https://tedin7.github.io/phonema/">
+<meta property="og:image" content="https://tedin7.github.io/phonema/site/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="phonema — Pure-Blood Whisper GGML STT">
+<meta name="twitter:description" content="Whisper GGML speech-to-text + sub-4-bit Walsh-Hadamard compression in 100% pure Blood.">
+<meta name="twitter:image" content="https://tedin7.github.io/phonema/site/share.png">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23121114'/%3E%3Crect x='5' y='13' width='3' height='6' rx='1.5' fill='%23f59e0b'/%3E%3Crect x='10' y='8' width='3' height='16' rx='1.5' fill='%23f59e0b'/%3E%3Crect x='15' y='5' width='3' height='22' rx='1.5' fill='%23f43f5e'/%3E%3Crect x='20' y='10' width='3' height='12' rx='1.5' fill='%23f59e0b'/%3E%3Crect x='25' y='13' width='3' height='6' rx='1.5' fill='%23f59e0b'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #121114;
+    --surface: #1b181f;
+    --surface-2: #24202a;
+    --border: #362f3e;
+    --ink: #f4f1ea;
+    --muted: #b5ada2;
+    --amber: #f59e0b;
+    --amber-soft: #2a1f0e;
+    --coral: #f43f5e;
+    --mint: #34d399;
+    --mono: ui-monospace, SFMono-Regular, "DejaVu Sans Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.55 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .vu-rail {
+    height: 4px;
+    background: linear-gradient(90deg, var(--amber) 0%, var(--amber) 72%, var(--coral) 100%);
+  }
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 0 20px;
+  }
+  header.topbar {
+    border-bottom: 1px solid var(--border);
+    background: rgba(18, 17, 20, 0.94);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    backdrop-filter: blur(8px);
+  }
+  .topbar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 58px;
+    flex-wrap: wrap;
+    padding: 8px 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    font-size: 19px;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--coral);
+    box-shadow: 0 0 0 4px rgba(244, 63, 94, 0.22);
+  }
+  .ver-chip {
+    font: 700 12px/1 var(--mono);
+    color: var(--amber);
+    background: var(--amber-soft);
+    border: 1px solid #5a3c12;
+    padding: 5px 8px;
+    border-radius: 999px;
+  }
+  nav.links {
+    display: flex;
+    gap: 18px;
+    flex-wrap: wrap;
+    font-size: 14px;
+  }
+  nav.links a {
+    color: var(--muted);
+    text-decoration: none;
+    padding: 6px 2px;
+  }
+  nav.links a:hover { color: var(--amber); }
+
+  /* Studio Acoustic Two-Column Split Hero */
+  .hero {
+    padding: 44px 0 36px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 32px;
+    align-items: center;
+  }
+  .kicker {
+    font: 700 12px/1.2 var(--mono);
+    letter-spacing: 0.08em;
+    color: var(--amber);
+    text-transform: uppercase;
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-size: clamp(38px, 6vw, 60px);
+    line-height: 1.04;
+    letter-spacing: -0.035em;
+    margin: 0 0 14px;
+  }
+  .pitch {
+    font-size: 17px;
+    color: var(--muted);
+    max-width: 56ch;
+    margin: 0 0 22px;
+  }
+  .copy-bar {
+    display: flex;
+    align-items: stretch;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    margin-bottom: 16px;
+  }
+  .copy-bar code {
+    flex: 1;
+    padding: 13px 14px;
+    font: 13px/1.4 var(--mono);
+    color: var(--ink);
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .btn {
+    border: 0;
+    cursor: pointer;
+    font: 700 13px/1 var(--mono);
+    padding: 12px 16px;
+    min-height: 44px;
+    background: var(--amber);
+    color: #161108;
+    transition: opacity 0.15s ease;
+  }
+  .btn:hover { opacity: 0.9; }
+  .btn-ghost {
+    background: var(--surface-2);
+    color: var(--ink);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .btn-ghost:hover { border-color: var(--amber); color: var(--amber); }
+  .meta-row {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    font: 12px/1.2 var(--mono);
+    color: var(--muted);
+  }
+  .meta-pill {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 6px 10px;
+    border-radius: 6px;
+  }
+  .video-console {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px;
+  }
+  .video-console video {
+    width: 100%;
+    display: block;
+    border-radius: 8px;
+    background: #0d0c0f;
+  }
+  .video-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 4px 2px;
+    gap: 10px;
+    font: 12px/1 var(--mono);
+    color: var(--muted);
+  }
+  .metric-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    padding: 12px 0 38px;
+  }
+  .metric {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .metric .num {
+    font: 700 24px/1.15 var(--mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--amber);
+    margin-bottom: 4px;
+  }
+  .metric .lbl { font-size: 13px; color: var(--muted); }
+
+  section {
+    padding: 36px 0;
+    border-top: 1px solid var(--border);
+  }
+  h2 {
+    font-size: clamp(24px, 3vw, 32px);
+    letter-spacing: -0.02em;
+    margin: 0 0 8px;
+  }
+  .sec-sub { color: var(--muted); margin: 0 0 22px; max-width: 66ch; }
+
+  /* Interactive Profile Comparator */
+  .prof-tabs {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .prof-tab {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--ink);
+    font: 700 13px/1 var(--mono);
+    padding: 12px 16px;
+    min-height: 44px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .prof-tab[aria-pressed="true"] {
+    background: var(--amber);
+    color: #161108;
+    border-color: var(--amber);
+  }
+  .comp-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+  .bar-group { display: grid; gap: 16px; }
+  .bar-head {
+    display: flex;
+    justify-content: space-between;
+    font: 13px/1.2 var(--mono);
+    margin-bottom: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar-track {
+    height: 14px;
+    background: var(--surface-2);
+    border-radius: 7px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 6px;
+    transition: width 0.3s ease;
+  }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .detail-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .detail-box .k { font: 12px/1 var(--mono); color: var(--muted); margin-bottom: 6px; }
+  .detail-box .v { font: 700 20px/1.2 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+  .detail-note {
+    grid-column: 1 / -1;
+    font-size: 14px;
+    color: var(--muted);
+    background: var(--surface-2);
+    border-left: 3px solid var(--amber);
+    padding: 10px 14px;
+    border-radius: 0 8px 8px 0;
+  }
+
+  /* Quick API table */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 15px; }
+  th, td { padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { font: 700 12px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--amber); background: var(--surface-2); }
+  td code { font: 13px/1.45 var(--mono); color: #f6e7cb; }
+
+  /* Issues list */
+  .issue-list { display: grid; gap: 12px; }
+  .issue-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .issue-title { font-weight: 700; color: var(--ink); text-decoration: none; }
+  .issue-title:hover { color: var(--amber); }
+  .issue-meta { font: 12px/1.3 var(--mono); color: var(--muted); margin-top: 4px; }
+  .tag {
+    display: inline-block;
+    font: 11px/1 var(--mono);
+    padding: 4px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--mint);
+    background: #142620;
+    margin-right: 6px;
+  }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 28px 0 44px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  footer a { color: var(--ink); }
+
+  @media (max-width: 860px) {
+    .hero, .comp-panel { grid-template-columns: 1fr; }
+    .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 480px) {
+    .metric-strip, .detail-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="vu-rail"></div>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="#top"><span class="brand-dot" aria-hidden="true"></span>phonema <span class="ver-chip">v0.3.1</span></a>
+    <nav class="links" aria-label="Primary">
+      <a href="#comparator">Profiles</a>
+      <a href="#api">API</a>
+      <a href="#skills">Agent Skill</a>
+      <a href="#issues">Send your agent</a>
+      <a href="https://github.com/tedin7/phonema">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top" class="wrap">
+  <section class="hero" style="border-top:0;">
+    <div>
+      <div class="kicker">Studio Acoustic Engine · Pure Blood 0.0.28</div>
+      <h1>Whisper STT.<br>Zero C. Zero FFI.</h1>
+      <p class="pitch">100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit Walsh-Hadamard model compressor. Runs 99+ languages with strict RFC 3629 UTF-8 masking and zero host I/O.</p>
+      <div class="copy-bar">
+        <code id="install-cmd">blood pkg add github:tedin7/phonema@v0.3.1 --caps Scheduler</code>
+        <button class="btn" type="button" data-copy="install-cmd">Copy</button>
+      </div>
+      <div class="meta-row">
+        <span class="meta-pill">caps: [.Scheduler]</span>
+        <span class="meta-pill">0 unsafe · 0 deps</span>
+        <span class="meta-pill">MIT License</span>
+      </div>
+    </div>
+    <div class="video-console">
+      <video id="demo-video" src="site/demo.mp4" autoplay loop muted playsinline poster="site/share.png" aria-label="Animated waveform to Whisper Mel spectrogram, timestamped transcription, and sub-4-bit compression bar"></video>
+      <div class="video-bar">
+        <span>TC 00:04.50 · 16 kHz mono PCM · PHNZS01</span>
+        <button class="btn btn-ghost" type="button" id="video-toggle" aria-pressed="false" style="min-height:36px;padding:7px 12px;">Pause</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="metric-strip">
+    <div class="metric"><div class="num">93.42 MiB</div><div class="lbl">whisper-small Hnf2QatQ5Emb (.phnz)</div></div>
+    <div class="metric"><div class="num">191.7 MiB</div><div class="lbl">Peak RSS (-29.3% vs Q5_1)</div></div>
+    <div class="metric"><div class="num">99 / 100</div><div class="lbl">Whisper v1/v2 &amp; v3 languages</div></div>
+    <div class="metric"><div class="num">0 / 7,992</div><div class="lbl">U+FFFD / invalid UTF-8 errors</div></div>
+  </div>
+
+  <section id="comparator">
+    <h2>Whisper Profile &amp; Size Comparator</h2>
+    <p class="sec-sub">Compare real shipped <code>whisper-small</code> (12×12) measurements from the same pure-Blood <code>phonema v0.3.0</code> release binary across disk size, Peak RSS, VoxPopuli EU Parliament quality, and CPU latency.</p>
+    <div class="prof-tabs" role="group" aria-label="Select quantization profile">
+      <button class="prof-tab" type="button" data-prof="f16" aria-pressed="false">F16 (Ref)</button>
+      <button class="prof-tab" type="button" data-prof="q5_1" aria-pressed="false">Q5_1</button>
+      <button class="prof-tab" type="button" data-prof="q4bal" aria-pressed="false">Q4Balanced</button>
+      <button class="prof-tab" type="button" data-prof="hnf2q5" aria-pressed="true">Hnf2QatQ5Emb</button>
+    </div>
+    <div class="comp-panel">
+      <div class="bar-group">
+        <div>
+          <div class="bar-head"><span>Raw GGML / .bin size</span><span id="c-raw">95.8 MiB (est.)</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b-raw" style="width:21%;background:var(--amber);"></div></div>
+        </div>
+        <div>
+          <div class="bar-head"><span>Zstd archive (.phnz)</span><span id="c-zstd">93.42 MiB</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b-zstd" style="width:20%;background:var(--coral);"></div></div>
+        </div>
+        <div>
+          <div class="bar-head"><span>Peak RSS (standalone)</span><span id="c-rss">191.7 MiB</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b-rss" style="width:41%;background:var(--mint);"></div></div>
+        </div>
+        <div>
+          <div class="bar-head"><span>VoxPopuli 4-lang CER (ts=true)</span><span id="c-cer">9.31%</span></div>
+          <div class="bar-track"><div class="bar-fill" id="b-cer" style="width:62%;background:#d97706;"></div></div>
+        </div>
+      </div>
+      <div class="detail-grid">
+        <div class="detail-box"><div class="k">Δ vs Q5_1</div><div class="v" id="d-delta">-45.9%</div></div>
+        <div class="detail-box"><div class="k">8-Core Latency</div><div class="v" id="d-lat">22.8s</div></div>
+        <div class="detail-box"><div class="k">VoxPopuli WER</div><div class="v" id="d-wer">18.39%</div></div>
+        <div class="detail-box"><div class="k">FLEURS 80-clip</div><div class="v" id="d-fleurs">Multilingual</div></div>
+        <div class="detail-note" id="d-note">v2 multilingual 2.5-bit Walsh-Hadamard QAT + Q5_1 embeddings: 12.9%–17.1% faster than Q5_1 on 1–8 cores, -79.4% raw vs F16, and 0 invalid UTF-8 across 7,992 clips.</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="api">
+    <h2>You need &nbsp;|&nbsp; You write</h2>
+    <p class="sec-sub">Sequential APIs require zero services; parallel <code>*_par</code> entry points use caller-provided <code>std.tasks.Tasks</code> (<code>provide { std.tasks.PoolTasks }</code>).</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>You need</th><th>You write</th></tr></thead>
+        <tbody>
+          <tr><td>Load raw GGML or <code>.phnz</code> Zstd model</td><td><code>let model = phonema.load_model(move model_bytes)?</code></td></tr>
+          <tr><td>Transcribe 16 kHz mono PCM (parallel)</td><td><code>let res = phonema.transcribe_par(model, pcm16k, opts)?</code></td></tr>
+          <tr><td>Encode once, decode in two languages</td><td><code>let a = phonema.encode_audio_par(model, pcm16k, opts)<br>let s = phonema.decode_audio_par(model, a, opts)?</code></td></tr>
+          <tr><td>Detect spoken language automatically</td><td><code>let code = phonema.detect_language_par(model, pcm16k)?</code></td></tr>
+          <tr><td>Shrink + Zstd-compress a checkpoint</td><td><code>let s = phonema.shrink_ggml(ggml_bytes, .Compact)?<br>let z = phonema.compress_model(s)</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="skills">
+    <h2>Agent Skill</h2>
+    <p class="sec-sub">Give your coding agent exact <code>phonema</code> install flags, capability boundaries, quantization profiles, and verification commands.</p>
+    <div class="copy-bar" style="max-width:560px;">
+      <code id="skill-cmd">npx skills add tedin7/phonema</code>
+      <button class="btn" type="button" data-copy="skill-cmd">Copy</button>
+    </div>
+    <p style="font-size:14px;color:var(--muted);">Weights on HuggingFace: <a href="https://huggingface.co/Tomd7/whisper-small-phonema-hnf2-qat" style="color:var(--amber);">Tomd7/whisper-small-phonema-hnf2-qat</a> · Read <a href="skills/phonema/SKILL.md" style="color:var(--ink);">skills/phonema/SKILL.md</a> · <a href="llms.txt" style="color:var(--ink);">llms.txt</a></p>
+  </section>
+
+  <section id="issues">
+    <h2>Send your agent</h2>
+    <p class="sec-sub">Open issues fetched live from GitHub. Copy a ready-to-paste prompt for Claude Code, Codex, or Antigravity to claim and ship a PR.</p>
+    <div id="issues-container" class="issue-list"></div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    Independent community project, not part of Blood. MIT License · <a href="https://github.com/tedin7/phonema">github.com/tedin7/phonema</a> · <a href="docs/ROADMAP.md">Roadmap</a> · <a href="CONTRIBUTING.md">Contributing</a> · <a href="SECURITY.md">Security</a>
+  </div>
+</footer>
+
+<script>
+(function () {
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var el = document.getElementById(btn.getAttribute('data-copy'));
+      if (!el) return;
+      var orig = btn.textContent;
+      navigator.clipboard && navigator.clipboard.writeText(el.textContent.trim()).then(function () {
+        btn.textContent = 'Copied';
+        setTimeout(function () { btn.textContent = orig; }, 1400);
+      });
+    });
+  });
+
+  var video = document.getElementById('demo-video');
+  var toggle = document.getElementById('video-toggle');
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function syncBtn() {
+    var paused = video.paused;
+    toggle.textContent = paused ? 'Play' : 'Pause';
+    toggle.setAttribute('aria-pressed', paused ? 'true' : 'false');
+  }
+  if (reduced) { video.pause(); syncBtn(); }
+  toggle.addEventListener('click', function () {
+    if (video.paused) video.play(); else video.pause();
+    syncBtn();
+  });
+
+  var PROFILES = {
+    f16: {
+      raw: '465.01 MiB', rawP: 100,
+      zstd: '— (uncompressed)', zstdP: 0,
+      rss: '— (not measured)', rssP: 0,
+      cer: '7.26%', cerP: 48,
+      delta: 'baseline F16', lat: '28.8s', wer: '12.39%', fleurs: '5.71% WER',
+      note: 'Reference OpenAI whisper-small FP16 evaluated in pure-Blood phonema v0.3.0: 7.26% CER on VoxPopuli EU Parliament (ts=true), 6.18% (--no-timestamps).'
+    },
+    q5_1: {
+      raw: '181.28 MiB', rawP: 39,
+      zstd: '175.82 MiB', zstdP: 38,
+      rss: '271.1 MiB', rssP: 58,
+      cer: '7.26%', cerP: 48,
+      delta: 'Q5_1 baseline', lat: '26.2s', wer: '12.76%', fleurs: '7.10% WER',
+      note: 'Standard ggml-small-q5_1.bin. Best accuracy when ~80 MiB extra disk/RAM budget is available, especially on zero-shot non-Latin scripts and far-field AMI sdm.'
+    },
+    q4bal: {
+      raw: '138.72 MiB', rawP: 30,
+      zstd: '132.41 MiB', zstdP: 28,
+      rss: '— (smaller than Q5_1)', rssP: 48,
+      cer: '3.59% (FLEURS)', cerP: 24,
+      delta: '-27.0% vs Q5_1', lat: '—', wer: '7.74% (FLEURS)', fleurs: '7.74% WER',
+      note: 'Zero-training compression of existing ggml-small-q5_1 checkpoints via shrink_ggml(bytes, .Q4Balanced) + Zstd. Virtually unchanged quality with 100% language accuracy.'
+    },
+    hnf2q5: {
+      raw: '95.8 MiB (-47.2%)', rawP: 21,
+      zstd: '93.42 MiB', zstdP: 20,
+      rss: '191.7 MiB', rssP: 41,
+      cer: '9.31%', cerP: 62,
+      delta: '-45.9% vs Q5_1', lat: '22.8s', wer: '18.39%', fleurs: 'v2 (69 langs)',
+      note: 'v2 multilingual 2.5-bit Walsh-Hadamard QAT + Q5_1 embeddings: 12.9%–17.1% faster than Q5_1 on 1–8 cores, -79.4% raw vs F16, and 0 invalid UTF-8 across 7,992 clips.'
+    }
+  };
+  document.querySelectorAll('.prof-tab').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      var p = PROFILES[tab.getAttribute('data-prof')];
+      if (!p) return;
+      document.querySelectorAll('.prof-tab').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+      tab.setAttribute('aria-pressed', 'true');
+      document.getElementById('c-raw').textContent = p.raw;
+      document.getElementById('b-raw').style.width = p.rawP + '%';
+      document.getElementById('c-zstd').textContent = p.zstd;
+      document.getElementById('b-zstd').style.width = p.zstdP + '%';
+      document.getElementById('c-rss').textContent = p.rss;
+      document.getElementById('b-rss').style.width = p.rssP + '%';
+      document.getElementById('c-cer').textContent = p.cer;
+      document.getElementById('b-cer').style.width = p.cerP + '%';
+      document.getElementById('d-delta').textContent = p.delta;
+      document.getElementById('d-lat').textContent = p.lat;
+      document.getElementById('d-wer').textContent = p.wer;
+      document.getElementById('d-fleurs').textContent = p.fleurs;
+      document.getElementById('d-note').textContent = p.note;
+    });
+  });
+
+  var FALLBACK = [
+    { number: 8, title: 'Add streaming / per-segment callback API for >30 s audio', labels: [{ name: 'help wanted' }] },
+    { number: 7, title: 'Add optional beam search decoder (beam_size > 1) in model.blood', labels: [{ name: 'help wanted' }] },
+    { number: 6, title: 'Add K-quant (Q4_K / Q5_K / Q6_K) dequantizer and dot kernels in ggml.blood', labels: [{ name: 'help wanted' }] },
+    { number: 5, title: 'Support custom suppress_tokens and hotwords in TranscribeOptions', labels: [{ name: 'good first issue' }] },
+    { number: 4, title: 'Add PCM16 (i16) and WAV-bytes-in-memory helper functions', labels: [{ name: 'good first issue' }] },
+    { number: 3, title: 'Expose per-segment avg_logprob and no_speech_prob on TranscribeSegment', labels: [{ name: 'good first issue' }] }
+  ];
+  function renderIssues(items) {
+    var host = document.getElementById('issues-container');
+    host.innerHTML = '';
+    items.filter(function (i) { return !i.pull_request; }).slice(0, 8).forEach(function (it) {
+      var card = document.createElement('div');
+      card.className = 'issue-card';
+      var prompt = 'Clone https://github.com/tedin7/phonema, read AGENTS.md and JOIN.md, implement issue #' + it.number + ' ("' + it.title + '"), keep caps: [.Scheduler] and zero unsafe/FFI, run blood check && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.';
+      var left = document.createElement('div');
+      var a = document.createElement('a');
+      a.className = 'issue-title';
+      a.href = 'https://github.com/tedin7/phonema/issues/' + it.number;
+      a.textContent = '#' + it.number + ' — ' + it.title;
+      var meta = document.createElement('div');
+      meta.className = 'issue-meta';
+      (it.labels || []).forEach(function (lb) {
+        var sp = document.createElement('span');
+        sp.className = 'tag';
+        sp.textContent = lb.name;
+        meta.appendChild(sp);
+      });
+      left.appendChild(a);
+      left.appendChild(meta);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-ghost';
+      btn.textContent = 'Copy agent prompt';
+      btn.addEventListener('click', function () {
+        navigator.clipboard && navigator.clipboard.writeText(prompt).then(function () {
+          btn.textContent = 'Copied prompt';
+          setTimeout(function () { btn.textContent = 'Copy agent prompt'; }, 1400);
+        });
+      });
+      card.appendChild(left);
+      card.appendChild(btn);
+      host.appendChild(card);
+    });
+  }
+  fetch('https://api.github.com/repos/tedin7/phonema/issues?state=open&per_page=10')
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (d) { if (Array.isArray(d) && d.length) renderIssues(d); else renderIssues(FALLBACK); })
+    .catch(function () { renderIssues(FALLBACK); });
+})();
+</script>
+</body>
+</html>

@@ -1,9 +1,22 @@
-# phonema
+<p align="center">
+  <a href="https://tedin7.github.io/phonema/">
+    <img src="site/headline.png" alt="phonema — Pure-Blood Whisper GGML Speech-to-Text and Sub-4-Bit Compressor" width="838">
+  </a>
+</p>
 
-[![CI](https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/phonema/actions/workflows/ci.yml)
-[![BloodPkg](https://bloodpkg.org/badge/tedin7/phonema.svg)](https://bloodpkg.org/pkg/tedin7/phonema/)
+<p align="center">
+  <a href="https://tedin7.github.io/phonema/">Live Site</a> ·
+  <a href="skills/phonema/SKILL.md">Agent Skill</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="JOIN.md">Join with an agent</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="llms.txt">llms.txt</a>
+</p>
 
-[Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+<p align="center">
+  <a href="https://github.com/tedin7/phonema/actions/workflows/ci.yml"><img src="https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://bloodpkg.org/pkg/tedin7/phonema/"><img src="https://bloodpkg.org/badge/tedin7/phonema.svg" alt="BloodPkg"></a>
+</p>
 
 **100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor.**
 
@@ -19,6 +32,24 @@
 ```sh
 blood pkg add github:tedin7/phonema@v0.3.1 --caps Scheduler
 ```
+
+## You need | You write
+
+| You need | You write |
+| --- | --- |
+| Load raw GGML `.bin` or `.phnz` Zstd model | `let model = phonema.load_model(move model_bytes)?` |
+| Transcribe 16 kHz mono PCM (parallel) | `let res = phonema.transcribe_par(model, pcm16k, opts)?` |
+| Encode once, decode in two languages | `let a = phonema.encode_audio_par(model, pcm16k, opts)`<br>`let s = phonema.decode_audio_par(model, a, opts)?` |
+| Detect spoken language automatically | `let code = phonema.detect_language_par(model, pcm16k)?` |
+| Shrink + Zstd-compress a checkpoint | `let s = phonema.shrink_ggml(ggml_bytes, .Compact)?`<br>`let z = phonema.compress_model(s)` |
+
+## Agent Skill
+
+```sh
+npx skills add tedin7/phonema
+```
+
+See [`skills/phonema/SKILL.md`](skills/phonema/SKILL.md) and [`AGENTS.md`](AGENTS.md).
 
 ### Capabilities & Grants
 
@@ -136,7 +167,15 @@ Ready-to-use weights (`v2` multilingual `93.42 MiB` + `v1` compact Latin `86.65 
 
 Key takeaways:
 - **Zero-training compression (`Q4Balanced` + Zstd)**: drops `ggml-small-q5_1` by **-27.0%** (`181.28 MiB -> 132.41 MiB`) at virtually unchanged quality (`7.74%` WER, `3.59%` CER, `100%` language accuracy).
-- **Sub-4-bit compression (`HNF2_32`, 2.5 bpw)**: zero-shot 2.5-bit PTQ degrades WER severely, whereas **bit-exact `HNF2_32` QAT + teacher feature/KL distillation** (`Hnf2Qat` profile) recovers `97.05% -> 8.64%` WER (`3.35%` CER, `5.59%` IT, `3.85%` ES) while cutting size to **86.65 MiB** (**-52.2%** vs `Q5_1`, **-81.4%** vs `F16`) with all 12+12 layers and 99 languages intact. Ready-to-use weights: [`Tomd7/whisper-small-phonema-hnf2-qat`](https://huggingface.co/Tomd7/whisper-small-phonema-hnf2-qat).
+- **Sub-4-bit compression (`HNF2_32`, 2.5 bpw)**: zero-shot 2.5-bit PTQ degrades WER severely, whereas **bit-exact `HNF2_32` QAT + teacher feature/KL distillation** (`Hnf2Qat` profile) recovers `97.05% -> 8.64%` WER (`3.35%` CER, `5.59%` IT, `3.85%` ES) while cutting size to **86.65 MiB** (**-52.2%** vs `Q5_1`, **-81.4%** vs `F16`) with all 12+12 layers and 99 languages intact.
+
+## Help build it
+
+Paste this into your coding agent (or pick an issue on the [live site](https://tedin7.github.io/phonema/#issues)):
+
+```text
+Clone https://github.com/tedin7/phonema, read AGENTS.md, JOIN.md, and docs/ROADMAP.md, pick an open issue, keep caps: [.Scheduler] with zero unsafe/FFI, run blood check && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.
+```
 
 ## Limits
 
