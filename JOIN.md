@@ -1,6 +1,6 @@
 # Join `phonema` (for Humans & Coding Agents)
 
-`phonema` is a **100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit model compressor** (`caps: [.Scheduler]`, zero host I/O, zero FFI, zero `unsafe`, zero external dependencies, Blood `0.0.28`).
+`phonema` is a **100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit model compressor** (`caps: [.Scheduler]`, zero host I/O, zero FFI, zero `unsafe`, zero external dependencies, Blood `0.0.30`).
 
 This page gets a human contributor or coding agent (Claude Code, Codex, Antigravity, Cursor, OpenCode) from clone to a passing PR in minutes.
 
@@ -21,7 +21,7 @@ You are contributing to tedin7/phonema (pure-Blood Whisper GGML STT engine).
 Read README.md, CONTRIBUTING.md, docs/ROADMAP.md, and package.blood first.
 
 Hard constraints:
-- Keep Blood toolchain 0.0.28 and `caps: [.Scheduler]` only (no .Fs, .Net, .Process, .Env, no FFI, no unsafe, no external deps).
+- Keep Blood toolchain 0.0.30 and `caps: [.Scheduler]` only (no .Fs, .Net, .Process, .Env, no FFI, no unsafe, no external deps).
 - Sequential entry points must require zero services; only `*_par` entry points may require `std.tasks.Tasks`.
 - Do NOT commit model weights or audio binaries; test with synthetic tensors/bytes in `phonema_tests.blood`.
 
@@ -40,7 +40,7 @@ Task:
 ```sh
 git clone https://github.com/tedin7/phonema.git
 cd phonema
-blood --version                  # expect 0.0.28
+blood --version                  # expect 0.0.30
 blood check --all-errors         # fast batch type/ownership check
 blood test --dev                 # fast inner-loop test run
 blood lint                       # must report 0 lint findings

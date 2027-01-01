@@ -5,7 +5,7 @@ description: Use when building, integrating, or debugging speech-to-text, Whispe
 
 # phonema (Pure-Blood Whisper GGML STT)
 
-Pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision compressor (`v0.3.1`, Blood `0.0.28`, MIT). Zero host I/O, zero C/C++, zero FFI, zero `unsafe`, zero external dependencies.
+Pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision compressor (`v0.3.1`, Blood `0.0.30`, MIT). Zero host I/O, zero C/C++, zero FFI, zero `unsafe`, zero external dependencies.
 
 ## Install
 
