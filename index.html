@@ -32,14 +32,17 @@
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", sans-serif;
   }
   * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
+  html { scroll-behavior: smooth; overflow-x: clip; }
   body {
     margin: 0;
     background: var(--bg);
     color: var(--ink);
     font: 16px/1.55 var(--sans);
     -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
   }
+  video, img, svg, pre { max-width: 100%; }
+  header, main, section, footer, .hero > *, .comp-panel > *, .metric-strip > *, .detail-grid > * { min-width: 0; max-width: 100%; }
   .vu-rail {
     height: 4px;
     background: linear-gradient(90deg, var(--amber) 0%, var(--amber) 72%, var(--coral) 100%);
@@ -139,9 +142,12 @@
     border-radius: 10px;
     overflow: hidden;
     margin-bottom: 16px;
+    max-width: 100%;
+    min-width: 0;
   }
   .copy-bar code {
-    flex: 1;
+    flex: 1 1 0;
+    min-width: 0;
     padding: 13px 14px;
     font: 13px/1.4 var(--mono);
     color: var(--ink);
@@ -349,11 +355,15 @@
   footer a { color: var(--ink); }
 
   @media (max-width: 860px) {
-    .hero, .comp-panel { grid-template-columns: 1fr; }
+    .hero, .comp-panel { grid-template-columns: minmax(0, 1fr); }
     .metric-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 480px) {
-    .metric-strip, .detail-grid { grid-template-columns: 1fr; }
+    .metric-strip, .detail-grid { grid-template-columns: minmax(0, 1fr); }
+    .wrap { padding: 0 14px; }
+    .copy-bar { flex-wrap: wrap; }
+    .copy-bar code { flex: 1 1 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+    .copy-bar .btn { width: 100%; }
   }
 </style>
 </head>
@@ -405,7 +415,7 @@
   </div>
 
   <section id="comparator">
-    <h2>Whisper Profile &amp; Size Comparator</h2>
+    <h2>Compare size, RSS, and speed.</h2>
     <p class="sec-sub">Compare real shipped <code>whisper-small</code> (12×12) measurements from the same pure-Blood <code>phonema v0.3.0</code> release binary across disk size, Peak RSS, VoxPopuli EU Parliament quality, and CPU latency.</p>
     <div class="prof-tabs" role="group" aria-label="Select quantization profile">
       <button class="prof-tab" type="button" data-prof="f16" aria-pressed="false">F16 (Ref)</button>
@@ -443,7 +453,7 @@
   </section>
 
   <section id="api">
-    <h2>You need &nbsp;|&nbsp; You write</h2>
+    <h2>One line per audio task.</h2>
     <p class="sec-sub">Sequential APIs require zero services; parallel <code>*_par</code> entry points use caller-provided <code>std.tasks.Tasks</code> (<code>provide { std.tasks.PoolTasks }</code>).</p>
     <div class="table-wrap">
       <table>
@@ -460,7 +470,7 @@
   </section>
 
   <section id="skills">
-    <h2>Agent Skill</h2>
+    <h2>Drop the skill in once.</h2>
     <p class="sec-sub">Give your coding agent exact <code>phonema</code> install flags, capability boundaries, quantization profiles, and verification commands.</p>
     <div class="copy-bar" style="max-width:560px;">
       <code id="skill-cmd">npx skills add tedin7/phonema</code>
@@ -470,7 +480,7 @@
   </section>
 
   <section id="issues">
-    <h2>Send your agent</h2>
+    <h2>Pick an issue, ship fast.</h2>
     <p class="sec-sub">Open issues fetched live from GitHub. Copy a ready-to-paste prompt for Claude Code, Codex, or Antigravity to claim and ship a PR.</p>
     <div id="issues-container" class="issue-list"></div>
   </section>

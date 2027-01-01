@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 320" width="800" height="320" role="img" aria-label="phonema benchmark chart: whisper-small model sizes comparing F16, Q5_1, Q4Balanced, and Hnf2QatQ5Emb">
+  <rect x="1" y="1" width="798" height="318" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+  <text x="36" y="38" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="16" font-weight="700">whisper-small (12×12) Size, RSS &amp; CPU Speed</text>
+  <text x="36" y="58" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5">Same pure-Blood phonema v0.3.0 binary (Blood 0.0.28, --release, 7,992 clips)</text>
+
+  <!-- F16 -->
+  <text x="36" y="102" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">F16 (raw reference)</text>
+  <rect x="236" y="84" width="340" height="24" rx="5" fill="#8c959f"/>
+  <text x="586" y="101" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700">465.01 MiB</text>
+  <text x="764" y="101" text-anchor="end" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">28.8s (8c)</text>
+
+  <!-- Q5_1 -->
+  <text x="36" y="142" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Q5_1 (.phnz)</text>
+  <rect x="236" y="124" width="340" height="24" rx="5" fill="#eaeef2"/>
+  <rect x="236" y="124" width="129" height="24" rx="5" fill="#6e7781"/>
+  <text x="375" y="141" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700">175.82 MiB</text>
+  <text x="764" y="141" text-anchor="end" fill="#59636e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">26.2s (8c)</text>
+
+  <!-- Q4Balanced -->
+  <text x="36" y="182" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Q4Balanced (0-shot .phnz)</text>
+  <rect x="236" y="164" width="340" height="24" rx="5" fill="#eaeef2"/>
+  <rect x="236" y="164" width="97" height="24" rx="5" fill="#bf8700"/>
+  <text x="343" y="181" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700">132.41 MiB</text>
+  <text x="764" y="181" text-anchor="end" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">-27.0% Q5_1</text>
+
+  <!-- Hnf2QatQ5Emb -->
+  <text x="36" y="222" fill="#1f2328" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="600">Hnf2QatQ5Emb (v2 .phnz)</text>
+  <rect x="236" y="204" width="340" height="24" rx="5" fill="#eaeef2"/>
+  <rect x="236" y="204" width="68" height="24" rx="5" fill="#1a7f37"/>
+  <text x="314" y="221" fill="#1f2328" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700">93.42 MiB</text>
+  <text x="764" y="221" text-anchor="end" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">-45.9% Q5_1</text>
+
+  <!-- Bottom summary strip -->
+  <rect x="36" y="250" width="728" height="48" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <text x="158" y="271" text-anchor="middle" fill="#116329" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">191.7 MiB Peak RSS</text>
+  <text x="158" y="288" text-anchor="middle" fill="#59636e" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">v2 vs 271.1 MiB Q5_1 (-29.3%)</text>
+
+  <line x1="286" y1="259" x2="286" y2="289" stroke="#d0d7de" stroke-width="1"/>
+
+  <text x="405" y="271" text-anchor="middle" fill="#9a6700" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">12.9%–17.1% faster</text>
+  <text x="405" y="288" text-anchor="middle" fill="#59636e" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">v2 vs Q5_1 (1c–8c, 22.8s vs 26.2s)</text>
+
+  <line x1="524" y1="259" x2="524" y2="289" stroke="#d0d7de" stroke-width="1"/>
+
+  <text x="644" y="271" text-anchor="middle" fill="#cf222e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" font-weight="700">0 / 7,992 errors</text>
+  <text x="644" y="288" text-anchor="middle" fill="#59636e" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11">U+FFFD &amp; invalid UTF-8 (all scripts)</text>
+</svg>

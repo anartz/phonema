@@ -1,24 +1,35 @@
-<p align="center">
+<div align="center">
   <a href="https://tedin7.github.io/phonema/">
-    <img src="site/headline.png" alt="phonema — Pure-Blood Whisper GGML Speech-to-Text and Sub-4-Bit Compressor" width="838">
+    <img src="site/headline.png" alt="phonema — Pure-Blood Whisper GGML Speech-to-Text and Sub-4-Bit Compressor" width="800">
   </a>
-</p>
 
-<p align="center">
-  <a href="https://tedin7.github.io/phonema/">Live Site</a> ·
-  <a href="skills/phonema/SKILL.md">Agent Skill</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
-  <a href="JOIN.md">Join with an agent</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="llms.txt">llms.txt</a>
-</p>
+  <p><strong>99+ languages. 93.42 MiB model. Zero C.</strong></p>
 
-<p align="center">
-  <a href="https://github.com/tedin7/phonema/actions/workflows/ci.yml"><img src="https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://bloodpkg.org/pkg/tedin7/phonema/"><img src="https://bloodpkg.org/badge/tedin7/phonema.svg" alt="BloodPkg"></a>
-</p>
+  <p>Pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit Walsh-Hadamard model compressor with zero FFI and zero host I/O.</p>
 
-**100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor.**
+  <p>
+    <a href="https://tedin7.github.io/phonema/"><strong>Live Site</strong></a> ·
+    <a href="skills/phonema/SKILL.md">Agent Skill</a> ·
+    <a href="docs/ROADMAP.md">Roadmap</a> ·
+    <a href="JOIN.md">Join with an agent</a> ·
+    <a href="CONTRIBUTING.md">Contributing</a> ·
+    <a href="llms.txt">llms.txt</a>
+  </p>
+
+  <p>
+    <a href="https://github.com/tedin7/phonema/actions/workflows/ci.yml"><img src="https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://bloodpkg.org/pkg/tedin7/phonema/"><img src="https://bloodpkg.org/badge/tedin7/phonema.svg" alt="BloodPkg"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.28-e3142b.svg" alt="Blood"></a>
+  </p>
+
+  <p>
+    <a href="https://tedin7.github.io/phonema/"><picture><source srcset="site/demo.webp" type="image/webp"><img src="site/headline.png" width="800" alt="phonema animated waveform to Whisper Mel spectrogram and sub-4-bit compression demo"></picture></a>
+  </p>
+</div>
+
+> [!WARNING]
+> **Pre-alpha toolchain.** `phonema` is built on [Blood `0.0.28`](https://github.com/anomalyco/blood) (pre-alpha). Independent community project, not part of Blood. Parts of the implementation and test suite were developed with AI assistance and verified against real Whisper GGML models and audio samples.
 
 - **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism; zero external dependencies; Blood `0.0.28`)
 - **99+ languages** (Whisper v1/v2 99 languages & v3 100 languages, plus canonical ISO alias normalization `iw→he`, `jv→jw`, `fil→tl`, `nb→no`, `in→id`, `cmn→zh`), automatic language detection, timestamped segments, and offline speech-to-English translation
@@ -26,6 +37,15 @@
 - **Classic GGML + Pure-Blood Sub-4-Bit Formats**: `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`, plus **`NF3_32`** (`ftype = 100`, 3.50 bpw), **`HNF2_32`** (`ftype = 101`, 2.50 bpw Walsh-Hadamard 2-bit), and **`HNF3_32`** (`ftype = 102`, 3.50 bpw Walsh-Hadamard 3-bit)
 - **Pure-Blood `shrink_ggml` & `compress_model`**: mixed-precision profiles (`Q4Balanced`, `Hnf3Clean`, `Compact`, `Ultra`, `Hnf2Qat`, `Hnf2QatQ5Emb`) plus a transparent `"PHNZS01\0"` pure-Blood `std.compress.zstd` container auto-decompressed by `load_model` — achieving **-27.0%** zero-training (`Q4Balanced` + Zstd, nearly lossless) and **-45.9% compressed / -47.2% raw vs `Q5_1` (`-79.4%` raw vs `F16`, `-29.3%` Peak RSS)** (`Hnf2QatQ5Emb` multilingual 2.5-bit Walsh-Hadamard QAT + `Q5_1` embeddings: `93.42 MiB` `.phnz` / `191.7 MiB` Peak RSS for full 12×12 `whisper-small`, **12.9%–17.1% faster** than `Q5_1` on `1–8` cores)
 - **SIMD + zero-allocation parallel execution**: `std.simd.f32x8` FMA kernels, pre-rotated FWHT activation dot products (`dot_row_hnf2_32_rot` / `dot_row_hnf3_32_rot`), reusable scratch buffers across encoder/decoder steps, and both zero-service sequential APIs (`transcribe`, `detect_language`) and thread-pool parallel APIs (`transcribe_par`, `detect_language_par`)
+
+## How It Works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/flow-dark.svg">
+    <img src="site/flow-light.svg" width="800" alt="phonema architecture flow: 16kHz PCM and .phnz model into pure-Blood Whisper SIMD into timestamped text in 99+ languages">
+  </picture>
+</p>
 
 ## Installation
 
@@ -135,6 +155,13 @@ pub fn compress_compact_archive(ggml_bytes: [u8]) -> Vec<u8> fails { phonema.Err
 
 ## Benchmarks
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/bench-dark.svg">
+    <img src="site/bench-light.svg" width="800" alt="phonema benchmark chart comparing whisper-small sizes, Peak RSS, and CPU speed across F16, Q5_1, Q4Balanced, and Hnf2QatQ5Emb">
+  </picture>
+</p>
+
 ### 1. Same-Harness Out-of-Distribution & Multilingual Pure-Blood `0.0.28` Benchmark (`v0.3.0`, `--release`)
 
 All five models (`FP16 465.01 MiB`, `ggml-small-q5_1.bin 181.28 MiB`, `v1 86.65 MiB`, `W3.5 93.39 MiB`, and `v2 93.42 MiB`) were evaluated inside the **exact same compiled pure-Blood `phonema v0.3.0` binary** (`Blood 0.0.28`, `--release`, `7,992` transcriptions, `0` `U+FFFD`, `0` invalid UTF-8). Against PyTorch `FP32` CPU dequantizing the exact shipped `.phnz` binary weights, pure-Blood `phonema v0.3.0` achieves **`18/18` raw exact match (`0.00%` CER)** in `--no-timestamps` for `FP16`, `W3.5`, and `v2` (`16/18`, `0.60%` mean / `0.00%` median CER in `timestamps=true`). WER is reported strictly on space-delimited languages (excluding `ja`, `zh`, `th`):
@@ -177,17 +204,16 @@ Paste this into your coding agent (or pick an issue on the [live site](https://t
 Clone https://github.com/tedin7/phonema, read AGENTS.md, JOIN.md, and docs/ROADMAP.md, pick an open issue, keep caps: [.Scheduler] with zero unsafe/FFI, run blood check && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test, and open a PR.
 ```
 
-## Limits
+## Limitations
 
 - Expects mono 16 kHz `f32` PCM samples normalized to `[-1.0, 1.0]` (audio container/WAV decoding is left to the caller so `phonema` needs no `.Fs` or host I/O capabilities).
 - CPU-only execution (`std.simd.f32x8` + optional `std.tasks.Tasks`); no GPU acceleration.
-- Greedy decoding with sentence-level repetition guard (periods 1..=48) and timestamp tracking (no beam search or VAD built in yet).
+- Greedy decoding with sentence-level repetition guard (periods 1..=48) and timestamp tracking (no beam search or built-in VAD yet).
 - For zero-training compression of existing GGML checkpoints, `Q4Balanced` is recommended for lowest WER; sub-4-bit profiles (`Hnf3Clean`, `Compact`, `Ultra`, `Hnf2Qat`, `Hnf2QatQ5Emb`) achieve best quality when paired with QAT-trained F16 checkpoints.
 - Supports standard Whisper GGML `.bin` files (`F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`), `phonema` sub-4-bit types (`NF3_32`, `HNF2_32`, `HNF3_32`), and `"PHNZS01\0"` Zstd containers; k-quants (`Q4_K`/`Q5_K`/`Q6_K`) and GGUF are not yet supported.
 - No model weights or audio fixtures are bundled in this repository.
+- **When to use `whisper.cpp` instead:** Choose [`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) when you need GPU acceleration (CUDA/Metal/Vulkan), beam search, built-in VAD, K-quant / GGUF models, or a standalone CLI that decodes audio files directly.
 
-## Project Notice & License
+## Docs & License
 
-This is an **independent community project, not part of Blood**. Parts of the implementation and test suite were developed with AI assistance and verified against real Whisper GGML models and audio samples.
-
-Licensed under the [MIT License](LICENSE).
+[Roadmap](docs/ROADMAP.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
