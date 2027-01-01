@@ -11,7 +11,7 @@ Thanks for considering a contribution to `phonema`!
 
 ## Toolchain Setup
 
-Install **Blood `0.0.28`** (matching `package.blood`) and verify locally:
+Install **Blood `0.0.30`** (matching `package.blood`) and verify locally:
 
 ```sh
 blood --version

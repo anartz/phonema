@@ -4,7 +4,7 @@
 
 - Repository: https://github.com/tedin7/phonema
 - Latest release: `v0.3.1`
-- Blood toolchain: `0.0.28`
+- Blood toolchain: `0.0.30`
 - License: MIT
 - Weights (external HuggingFace): https://huggingface.co/Tomd7/whisper-small-phonema-hnf2-qat
 

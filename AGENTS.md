@@ -4,7 +4,7 @@ Guidelines for AI coding agents working in `tedin7/phonema`.
 
 ## Mission & Invariants
 
-- Pure-Blood Whisper GGML speech-to-text engine and sub-4-bit compressor (`Blood 0.0.28`, MIT).
+- Pure-Blood Whisper GGML speech-to-text engine and sub-4-bit compressor (`Blood 0.0.30`, MIT).
 - Keep `caps: [.Scheduler]` ONLY. Never add `.Fs`, `.Net`, `.Process`, `.Env`, `.Stdio`, `.Tty`, `.Clock`, `.Random`, or `.Db`.
 - Zero C/C++, zero FFI, zero `unsafe`, zero external dependencies.
 - Keep sequential APIs zero-service (`transcribe`, `encode_audio`, `decode_audio`, `detect_language`, `shrink_ggml`, `compress_model`).

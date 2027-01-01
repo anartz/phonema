@@ -20,7 +20,7 @@
     <a href="https://github.com/tedin7/phonema/actions/workflows/ci.yml"><img src="https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
     <a href="https://bloodpkg.org/pkg/tedin7/phonema/"><img src="https://bloodpkg.org/badge/tedin7/phonema.svg" alt="BloodPkg"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.28-e3142b.svg" alt="Blood"></a>
+    <a href="https://github.com/anomalyco/blood"><img src="https://img.shields.io/badge/blood-0.0.30-e3142b.svg" alt="Blood"></a>
   </p>
 
   <p>
@@ -29,9 +29,9 @@
 </div>
 
 > [!WARNING]
-> **Pre-alpha toolchain.** `phonema` is built on [Blood `0.0.28`](https://github.com/anomalyco/blood) (pre-alpha). Independent community project, not part of Blood. Parts of the implementation and test suite were developed with AI assistance and verified against real Whisper GGML models and audio samples.
+> **Pre-alpha toolchain.** `phonema` is built on [Blood `0.0.30`](https://github.com/anomalyco/blood) (pre-alpha). Independent community project, not part of Blood. Parts of the implementation and test suite were developed with AI assistance and verified against real Whisper GGML models and audio samples.
 
-- **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism; zero external dependencies; Blood `0.0.28`)
+- **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism; zero external dependencies; Blood `0.0.30`)
 - **99+ languages** (Whisper v1/v2 99 languages & v3 100 languages, plus canonical ISO alias normalization `iw→he`, `jv→jw`, `fil→tl`, `nb→no`, `in→id`, `cmn→zh`), automatic language detection, timestamped segments, and offline speech-to-English translation
 - **Production Whisper decoding fidelity:** strict RFC 3629 UTF-8 finite-state automaton (FSA) token masking (`0` `U+FFFD` / `0` broken multi-byte codepoints across all non-Latin scripts), OpenAI-compatible `suppress_tokens` / `suppress_blank` / `max_initial_timestamp` / `logsumexp` timestamp grammar / `no_speech_threshold`, cross-segment repetition guard, and >30 s chunk seekback anchored to closed segments
 - **Classic GGML + Pure-Blood Sub-4-Bit Formats**: `F32`, `F16`, `Q8_0`, `Q5_1`, `Q5_0`, `Q4_1`, `Q4_0`, plus **`NF3_32`** (`ftype = 100`, 3.50 bpw), **`HNF2_32`** (`ftype = 101`, 2.50 bpw Walsh-Hadamard 2-bit), and **`HNF3_32`** (`ftype = 102`, 3.50 bpw Walsh-Hadamard 3-bit)

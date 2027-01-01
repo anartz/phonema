@@ -2,6 +2,11 @@
 
 All notable changes to `phonema` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Upgraded to Blood `0.0.30` (toolchain pin, CI and docs; no source changes needed).
+
 ## [0.3.1] - 2026-12-30
 
 ### Added
