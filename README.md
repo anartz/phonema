@@ -1,5 +1,6 @@
 # phonema
 
+[![CI](https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/phonema/actions/workflows/ci.yml)
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/phonema.svg)](https://bloodpkg.org/pkg/tedin7/phonema/)
 
 **100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor.**
