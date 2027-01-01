@@ -1,0 +1,43 @@
+# phonema
+
+> Pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor (`caps: [.Scheduler]`, zero host I/O, zero FFI, zero `unsafe`, zero external dependencies).
+
+- Repository: https://github.com/tedin7/phonema
+- Latest release: `v0.3.1`
+- Blood toolchain: `0.0.28`
+- License: MIT
+- Weights (external HuggingFace): https://huggingface.co/Tomd7/whisper-small-phonema-hnf2-qat
+
+## Install
+
+```sh
+blood pkg add github:tedin7/phonema@v0.3.1 --caps Scheduler
+```
+
+## Capabilities
+
+- Package caps: `[.Scheduler]` only (no `.Fs`, `.Net`, `.Process`, `.Env`, `.Stdio`, `.Clock`, `.Random`, `.Db`).
+- Sequential APIs require zero services.
+- `*_par` APIs require caller-provided `std.tasks.Tasks` (`provide { std.tasks.PoolTasks }`).
+
+## Key Public API
+
+- Loading & compression: `load_model`, `shrink_ggml`, `shrink_ggml_q4_0`, `shrink_ggml_with_options`, `compress_model`, `decompress_model`, `is_compressed_model`, `ShrinkProfile` (`Q4Balanced`, `Hnf3Clean`, `Compact`, `Ultra`, `Hnf2Qat`, `Hnf2QatQ5Emb`)
+- Inference (sequential & parallel): `transcribe`, `transcribe_par`, `detect_language`, `detect_language_par`
+- Encode-once / decode-many: `encode_audio`, `encode_audio_par`, `decode_audio`, `decode_audio_par`
+- Options & types: `TranscribeOptions` (incl. `lang`, `translate_to_en`, `timestamps`, `max_tokens`, `audio_ctx`, `dynamic_audio_ctx`, `initial_prompt`), `TranscribeResult`, `TranscribeSegment`, `WhisperModel`, `Error`
+- GGML & sub-4-bit kernels: `parse_ggml`, `dequant_row_*`, `dot_row_*`, `fwht32_inplace` (`F32`, `F16`, `Q4_0`, `Q4_1`, `Q5_0`, `Q5_1`, `Q8_0`, `NF3_32`, `HNF2_32`, `HNF3_32`)
+
+## Verify
+
+```sh
+blood check && blood lint && BLOOD_NO_VERDICT_CACHE=1 blood test
+```
+
+## Links
+
+- [JOIN.md](JOIN.md): coding-agent & contributor quickstart prompt
+- [docs/ROADMAP.md](docs/ROADMAP.md): shipped features and v0.4 -> v1.0 roadmap
+- [CONTRIBUTING.md](CONTRIBUTING.md): design constraints and module layout
+- [README.md](README.md): benchmarks, quantization architecture, and limits
+- [CHANGELOG.md](CHANGELOG.md): release history

@@ -3,6 +3,8 @@
 [![CI](https://github.com/tedin7/phonema/actions/workflows/ci.yml/badge.svg)](https://github.com/tedin7/phonema/actions/workflows/ci.yml)
 [![BloodPkg](https://bloodpkg.org/badge/tedin7/phonema.svg)](https://bloodpkg.org/pkg/tedin7/phonema/)
 
+[Roadmap](docs/ROADMAP.md) · [Join with an agent](JOIN.md) · [Contributing](CONTRIBUTING.md) · [llms.txt](llms.txt)
+
 **100% pure-Blood Whisper GGML speech-to-text inference engine and sub-4-bit mixed-precision model compressor.**
 
 - **Zero host I/O, zero C/C++, zero FFI, zero `unsafe`** (`caps: [.Scheduler]` only, for caller-provided `std.tasks.Tasks` CPU parallelism; zero external dependencies; Blood `0.0.28`)
